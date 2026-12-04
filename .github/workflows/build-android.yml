@@ -144,5 +144,4 @@ jobs:
 
       - name: Submit APK to Amazon Appstore
         if: env.AMAZON_CLIENT_ID != '' && env.AMAZON_CLIENT_SECRET != '' && env.AMAZON_APP_ID != ''
-        continue-on-error: true  # an Amazon problem must never turn the whole build red
         run: node tools/amazon-upload.mjs android/app/build/outputs/apk/release/app-release.apk
