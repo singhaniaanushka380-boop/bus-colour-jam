@@ -4,7 +4,7 @@ import { gm } from '../systems/GameManager.js';
 import { UI } from './UIManager.js';
 
 /**
- * Settings popup built on the artwork public/assets/settings_panel.png.
+ * Settings popup built on the artwork public/assets/settings_panel.webp.
  * The picture holds the frame, icons and labels; the three ON/OFF switches and the tap areas are live.
  */
 export const CONTACT_EMAIL = 'rajatverma8533@gmail.com';

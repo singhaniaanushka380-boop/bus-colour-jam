@@ -65,7 +65,7 @@ export class MenuScene extends Phaser.Scene {
     this.tweens.add({ targets: t, scale: 1.06, duration: 700, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
   }
 
-  /** Lucky Spin button (artwork public/assets/menu_spin.png; the old painted Achievements button was removed from menu_bg.jpg). */
+  /** Lucky Spin button (artwork public/assets/menu_spin.webp; the old painted Achievements button was removed from menu_bg.jpg). */
   buildSpinTile() {
     if (this.textures.exists('menu_spin')) {
       const img = this.add.image(this.px(130), this.py(1436), 'menu_spin');

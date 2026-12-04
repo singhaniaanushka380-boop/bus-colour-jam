@@ -2,7 +2,7 @@ import { GAME_W, GAME_H } from '../config.js';
 import { UI, Fx } from './UIManager.js';
 import { gm } from '../systems/GameManager.js';
 
-// "GREAT JOB!" celebration popup: 9-frame animation (public/assets/great_job.png, a 3x3 sheet of 512x341 frames)
+// "GREAT JOB!" celebration popup: 9-frame animation (public/assets/great_job.webp, a 3x3 sheet of 512x341 frames)
 // that pops up when a level is completed. Below it: the coins won and a NEXT button, which opens the Level Complete screen.
 const W = 440; // on-screen width in the 540x960 design space
 

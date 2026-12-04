@@ -7,6 +7,11 @@ export const SAVE_KEY = 'bus-color-jam:save:v1'; // key stays the same: old save
 export const SAVE_VERSION = 2;
 // Coin prices. If the player cannot afford one, the only way to get it is a rewarded ad.
 export const BOOST_COST = { vip: 800, extra: 100, pax: 800, colors: 800 };
+// Ads. Put your own phone's Google advertising ID(s) here (strings) so ads on YOUR phone are always test ads (protects the AdMob account).
+export const ADMOB_TEST_DEVICES = [];
+export const INTERSTITIAL_FREE_LEVELS = 4;   // no full-screen ad while the player is still learning
+export const INTERSTITIAL_EVERY = 3;         // after that: one full-screen ad every 3rd completed level
+export const INTERSTITIAL_GAP_MS = 75000;    // and never two full-screen ads closer than 75 s
 export const START_COINS = 100;
 export const DAILY_REWARDS = [50, 75, 100, 125, 150, 175, 200]; // day 1..7, then the cycle starts again at 50
 

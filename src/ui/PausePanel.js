@@ -2,7 +2,7 @@ import { GAME_W, GAME_H } from '../config.js';
 import { gm } from '../systems/GameManager.js';
 import { UI } from './UIManager.js';
 
-// Pause popup artwork: public/assets/pause_panel.png (1127 x 1260 art pixels, (0,0) of the container = its centre).
+// Pause popup artwork: public/assets/pause_panel.webp (1127 x 1260 art pixels, (0,0) of the container = its centre).
 const ART_W = 1127;
 const ART_H = 1260;
 const ax = (x) => x - ART_W / 2;
