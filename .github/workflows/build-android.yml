@@ -15,6 +15,10 @@ jobs:
       # itch.io upload is skipped automatically while these two secrets are not set
       BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
       ITCH_TARGET: ${{ secrets.ITCH_TARGET }}
+      # Amazon Appstore upload is skipped automatically while these three secrets are not set
+      AMAZON_CLIENT_ID: ${{ secrets.AMAZON_CLIENT_ID }}
+      AMAZON_CLIENT_SECRET: ${{ secrets.AMAZON_CLIENT_SECRET }}
+      AMAZON_APP_ID: ${{ secrets.AMAZON_APP_ID }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -137,3 +141,8 @@ jobs:
         run: |
           # only the installable APK goes to itch.io (the AAB stays in GitHub Releases for the Play Store)
           butler-bin/butler push android/app/build/outputs/apk/release/app-release.apk "$ITCH_TARGET:android" --userversion "1.0.${{ github.run_number }}"
+
+      - name: Submit APK to Amazon Appstore
+        if: env.AMAZON_CLIENT_ID != '' && env.AMAZON_CLIENT_SECRET != '' && env.AMAZON_APP_ID != ''
+        continue-on-error: true  # an Amazon problem must never turn the whole build red
+        run: node tools/amazon-upload.mjs android/app/build/outputs/apk/release/app-release.apk
