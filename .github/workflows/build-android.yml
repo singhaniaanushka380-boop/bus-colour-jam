@@ -132,9 +132,8 @@ jobs:
           chmod +x butler-bin/butler
           butler-bin/butler -V
 
-      - name: Push APK and AAB to itch.io
+      - name: Push APK to itch.io
         if: env.BUTLER_API_KEY != '' && env.ITCH_TARGET != ''
         run: |
-          # channel "android" = the installable APK, channel "aab" = the Play Store bundle (download only)
+          # only the installable APK goes to itch.io (the AAB stays in GitHub Releases for the Play Store)
           butler-bin/butler push android/app/build/outputs/apk/release/app-release.apk "$ITCH_TARGET:android" --userversion "1.0.${{ github.run_number }}"
-          butler-bin/butler push android/app/build/outputs/bundle/release/app-release.aab "$ITCH_TARGET:aab" --userversion "1.0.${{ github.run_number }}"
