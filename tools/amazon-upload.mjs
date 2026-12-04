@@ -50,7 +50,16 @@ const up = await call('PUT', `/v1/applications/${appId}/edits/${editId}/apks/${a
 if (!up.ok) fail(`APK upload ${up.status}: ${up.text.slice(0, 300)}`);
 console.log('APK uploaded');
 
-// 3. commit = submit for review
+// 2b. Amazon refuses to commit without "recent changes" (release notes) for each language
+const lang = process.env.AMAZON_LANG || 'en-US';
+const notes = process.env.AMAZON_RELEASE_NOTES || 'Bug fixes and performance improvements.';
+const lp = `/v1/applications/${appId}/edits/${editId}/listings/${lang}`;
+const lst = await call('GET', lp);
+if (!lst.ok || !lst.json || !lst.etag) fail(`could not read ${lang} listing (${lst.status}): ${lst.text.slice(0, 300)}`);
+const putL = await call('PUT', lp, { 'Content-Type': 'application/json', 'If-Match': lst.etag }, JSON.stringify({ ...lst.json, recentChanges: notes }));
+if (!putL.ok) fail(`release notes update ${putL.status}: ${putL.text.slice(0, 300)}`);
+console.log('Release notes set');
+
 const cur = await call('GET', `/v1/applications/${appId}/edits/${editId}`);
 if (!cur.ok || !cur.etag) fail(`could not read edit etag (${cur.status})`);
 const cm = await call('POST', `/v1/applications/${appId}/edits/${editId}/commit`, { 'If-Match': cur.etag });
