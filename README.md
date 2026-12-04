@@ -9,7 +9,7 @@ Tap toy vehicles out of a jammed parking grid, park them in 4 bays (+1 VIP bay) 
 - **Boarding**: only the FRONT passenger of the winding queue boards, and only a parked vehicle of the same colour with a free seat. Chain reaction: the next passenger tries at once.
 - **A full vehicle** closes its doors, drives away and frees the bay.
 - **Win**: all passengers boarded, all vehicles gone (3 stars if no help + few mistakes, coins reward). **Lose**: every open bay is full and nobody can board → "Out of Space!" with *Revive (unlock VIP)* or *Retry*.
-- **Boosters (coins)**: VIP Slot (60), Shuffle People (40), Shuffle Colors (40). Hint costs 15.
+- **Boosters (coins)**: VIP Slot, Arrange (shuffle people) and Jumble (shuffle colours) cost 800 coins each; extra bay slots (+) cost 100. If the player cannot pay, a rewarded ad unlocks the item instead (see `BOOST_COST` in `src/config.js`).
 - **Mystery vehicles** (grey "?") show their colour once nothing blocks them. **Tunnels** push a new vehicle out when the cell in front clears.
 - 200 levels, all generated with a proven solution (`npm run verify` style check: `node tools/verify-levels.mjs`). Boosters never make a solvable level unsolvable.
 

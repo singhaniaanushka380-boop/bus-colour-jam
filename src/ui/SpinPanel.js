@@ -161,7 +161,7 @@ function openPlainSpinPanel(scene, { onChange } = {}) {
 }
 
 // =====================================================================================================
-// Artwork version (public/assets/spin_panel.png, spin_wheel.png, spin_ptr.png)
+// Artwork version (public/assets/spin_panel.webp, spin_wheel.webp, spin_ptr.webp)
 // Coordinates are pixels of the original 1536x1024 picture. (0,0) of the container = centre of the cropped panel.
 // =====================================================================================================
 const ART_W = 1168;
