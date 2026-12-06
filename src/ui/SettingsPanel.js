@@ -80,9 +80,9 @@ export function openMail() {
 export function openSettingsPanel(scene) {
   if (!scene.textures.exists('settings_panel')) return null;
   const root = scene.add.container(0, 0).setDepth(1000);
-  const dim = scene.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x0b1230, 0.72).setInteractive();
+  const dim = scene.add.rectangle(GAME_W / 2, scene.scale.height / 2, GAME_W, scene.scale.height, 0x0b1230, 0.72).setInteractive();
   root.add(dim);
-  const c = scene.add.container(GAME_W / 2, GAME_H / 2 - 20).setScale(0.6 * S).setAlpha(0);
+  const c = scene.add.container(GAME_W / 2, scene.scale.height / 2 - 20).setScale(0.6 * S).setAlpha(0);
   root.add(c);
   const art = scene.add.image(0, 0, 'settings_panel').setDisplaySize(ART_W, ART_H);
   c.add(art);
@@ -144,7 +144,7 @@ export function openSettingsPanel(scene) {
   dim.on('pointerup', close);
 
   // the address is also printed under the panel, so players can see where the mail goes
-  const mailLine = UI.text(scene, GAME_W / 2, GAME_H / 2 - 20 + (ART_H * S) / 2 + 28, CONTACT_EMAIL, 20, { thick: 4 });
+  const mailLine = UI.text(scene, GAME_W / 2, scene.scale.height / 2 - 20 + (ART_H * S) / 2 + 28, CONTACT_EMAIL, 20, { thick: 4 });
   mailLine.setAlpha(0);
   root.add(mailLine);
 

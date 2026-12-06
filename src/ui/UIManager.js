@@ -165,9 +165,9 @@ export const UI = {
    */
   dialog(scene, { title, w = 440, h = 520, depth = 1000, closable = true, onClose } = {}) {
     const root = scene.add.container(0, 0).setDepth(depth);
-    const dim = scene.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x0b1230, 0.72).setInteractive();
+    const dim = scene.add.rectangle(GAME_W / 2, scene.scale.height / 2, GAME_W, scene.scale.height, 0x0b1230, 0.72).setInteractive();
     root.add(dim);
-    const c = scene.add.container(GAME_W / 2, GAME_H / 2);
+    const c = scene.add.container(GAME_W / 2, scene.scale.height / 2);
     root.add(c);
     c.add(UI.card(scene, 0, 0, w, h));
     if (title) c.add(UI.ribbon(scene, 0, -h / 2 - 4, Math.min(w - 90, 300), title, 0xff4d5e, 30));
@@ -318,7 +318,7 @@ export const Fx = {
       const p = scene.add.image(x, -30 - Math.random() * 200, 'confetti').setTint(col).setDepth(3000).setAngle(Math.random() * 360).setScale(0.8 + Math.random() * 0.6);
       scene.tweens.add({
         targets: p,
-        y: GAME_H + 40,
+        y: scene.scale.height + 40,
         x: x + (Math.random() - 0.5) * 160,
         angle: p.angle + (Math.random() < 0.5 ? -1 : 1) * (300 + Math.random() * 400),
         duration: 1800 + Math.random() * 1400,

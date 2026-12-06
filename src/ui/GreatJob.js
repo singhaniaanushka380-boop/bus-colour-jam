@@ -24,16 +24,16 @@ function build(scene, { coins = 0 } = {}) {
   }
   return new Promise((resolve) => {
     const root = scene.add.container(0, 0).setDepth(1500);
-    const dim = scene.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x0b1230, 0.6).setInteractive().setAlpha(0);
+    const dim = scene.add.rectangle(GAME_W / 2, scene.scale.height / 2, GAME_W, scene.scale.height, 0x0b1230, 0.6).setInteractive().setAlpha(0);
     root.add(dim);
-    const spr = scene.add.sprite(GAME_W / 2, GAME_H / 2 - 130, 'great_job', 0);
+    const spr = scene.add.sprite(GAME_W / 2, scene.scale.height / 2 - 130, 'great_job', 0);
     const k = W / 512;
     spr.setScale(k * 0.4).setAlpha(0);
     spr.play('great_job_loop');
     root.add(spr);
 
     // coins won
-    const plate = scene.add.container(GAME_W / 2, GAME_H / 2 + 100).setScale(0).setAlpha(0);
+    const plate = scene.add.container(GAME_W / 2, scene.scale.height / 2 + 100).setScale(0).setAlpha(0);
     const bg = scene.add.graphics();
     bg.fillStyle(0x1b2a52, 0.92).fillRoundedRect(-130, -38, 260, 76, 38);
     bg.lineStyle(4, 0xffd23f, 1).strokeRoundedRect(-130, -38, 260, 76, 38);
@@ -51,7 +51,7 @@ function build(scene, { coins = 0 } = {}) {
       scene.tweens.add({ targets: [spr, plate, next], alpha: 0, duration: 160 });
       scene.tweens.add({ targets: dim, alpha: 0, duration: 160, onComplete: () => { root.destroy(); resolve(true); } });
     };
-    const next = UI.button(scene, GAME_W / 2, GAME_H / 2 + 210, 300, 80, 'NEXT', { color: 0x3ed16a, icon: 'play', size: 38, onClick: finish });
+    const next = UI.button(scene, GAME_W / 2, scene.scale.height / 2 + 210, 300, 80, 'NEXT', { color: 0x3ed16a, icon: 'play', size: 38, onClick: finish });
     next.setAlpha(0);
     root.add(next);
 
@@ -63,7 +63,7 @@ function build(scene, { coins = 0 } = {}) {
     scene.tweens.add({
       targets: counter, v: coins, duration: 700, delay: 600, ease: 'Cubic.easeOut',
       onUpdate: () => amount.setText(`+${Math.round(counter.v)}`),
-      onComplete: () => { amount.setText(`+${coins}`); Fx.burst(scene, GAME_W / 2, GAME_H / 2 + 100, { color: 0xffd23f, count: 14, speed: 120 }); },
+      onComplete: () => { amount.setText(`+${coins}`); Fx.burst(scene, GAME_W / 2, scene.scale.height / 2 + 100, { color: 0xffd23f, count: 14, speed: 120 }); },
     });
     scene.tweens.add({ targets: next, alpha: 1, duration: 260, delay: 800 });
     scene.tweens.add({ targets: next, scaleX: 1.05, scaleY: 1.05, duration: 650, yoyo: true, repeat: -1, delay: 1200 });

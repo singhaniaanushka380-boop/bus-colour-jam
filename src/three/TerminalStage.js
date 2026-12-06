@@ -15,18 +15,20 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, usable: { top: 0.72, bottom: -0.8, side: 0.97 } };
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 124, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const NOSE_Z = -3.1; // north end of the bays
-const BAY_LEN = 3.2;
+const NOSE_Z = -3.9; // north end of the bays
+const BAY_LEN = 2.4;
+const BAY_W = 1.05;
+const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
 const TILT = (18 * PI) / 180; // every bay leans 18 degrees (top end to the left)
 const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
 const AXZ = -Math.cos(TILT);
-const ROAD_Z = 1.2; // road in front of the bays
-const DEP_Z = -3.75; // departure lane in front of the queue
+const ROAD_Z = -0.7; // road in front of the bays
+const DEP_Z = -4.3; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
 const LANE_W = 2.2; // width of the crowd lane = four tracks of passengers
@@ -79,22 +81,29 @@ function bayTexture(key) {
   const vip = key === 'vip';
   if (bayTex[key]) return bayTex[key];
   const c = document.createElement('canvas');
-  c.width = 128; c.height = 410;
+  c.width = 128; c.height = 292;
   const g = c.getContext('2d');
+  const x = 7; const y = 7; const w = 114; const h = 278; const r = 30;
+  // slate fill inside the outline
+  g.fillStyle = 'rgba(40,48,80,0.38)';
+  g.beginPath();
+  g.moveTo(x, y + h); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+  g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h); g.closePath();
+  g.fill();
   g.strokeStyle = '#ffffff';
   g.lineWidth = 9;
   g.lineCap = 'round';
   g.lineJoin = 'round';
   g.beginPath();
-  // rounded outline, OPEN at the bottom (the vehicle drives in from the road)
-  const x = 7; const y = 7; const w = 114; const h = 396; const r = 30;
-  g.moveTo(x, y + h); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+  // rounded outline with a small notch (gap) in the middle of the bottom edge
+  g.moveTo(x + w * 0.3, y + h); g.lineTo(x, y + h); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
   g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
-  g.lineTo(x + w, y + h);
+  g.lineTo(x + w, y + h); g.lineTo(x + w * 0.7, y + h);
   g.stroke();
   if (vip) {
     g.save();
-    g.translate(64, 205);
+    g.translate(64, 150);
     g.rotate(-Math.PI / 2);
     g.fillStyle = '#ffffff';
     g.font = 'bold 66px Arial, sans-serif';
@@ -105,7 +114,7 @@ function bayTexture(key) {
   }
   if (key === 'plus') {
     g.lineWidth = 12;
-    g.beginPath(); g.moveTo(64, 170); g.lineTo(64, 240); g.moveTo(29, 205); g.lineTo(99, 205); g.stroke();
+    g.beginPath(); g.moveTo(64, 115); g.lineTo(64, 185); g.moveTo(29, 150); g.lineTo(99, 150); g.stroke();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -144,6 +153,7 @@ export class TerminalStage {
     this.qNext = 0;
     this.hitList = [];
     this.hint = null;
+    this.designH = GAME_H; // height of the design space (GameScene makes it taller on tall phones)
     this.rect = { left: 0, top: 0, width: GAME_W, height: GAME_H, ww: GAME_W, wh: GAME_H };
     this.colorCache = new Map();
     try {
@@ -216,6 +226,13 @@ export class TerminalStage {
     }
   }
 
+  /** The design space (540 x H) changed height: refit the camera. */
+  setDesignHeight(H) {
+    this.designH = H;
+    if (this.ok) this.syncRect();
+    if (this.ok && this.level) this._fitCamera();
+  }
+
   show() {
     if (!this.ok) return;
     this.root.style.display = 'block';
@@ -229,13 +246,15 @@ export class TerminalStage {
     this.visible = false;
   }
 
-  /** CAMERA.usable (given for the UI area) converted to NDC of the full-window canvas. */
+  /** The area between the HUD (top) and the button dock (bottom), converted to NDC of the full-window canvas. */
   _usableNdc() {
     const k = CAMERA.usable;
-    const R = this.rect || { left: 0, top: 0, width: 1, height: 1, ww: 1, wh: 1 };
-    const toY = (yd) => 1 - 2 * ((R.top + (1 - (yd * 0.5 + 0.5)) * R.height) / R.wh);
+    const R = this.rect;
+    const H = this.designH;
+    const yTop = CAMERA.marginTop; const yBot = H - CAMERA.marginBottom;
+    const toY = (yd) => 1 - 2 * ((R.top + (yd / H) * R.height) / R.wh);
     const toX = (xd) => 2 * ((R.left + (xd * 0.5 + 0.5) * R.width) / R.ww) - 1;
-    return { top: toY(k.top), bottom: toY(k.bottom), side: Math.max(Math.abs(toX(k.side)), Math.abs(toX(-k.side))) };
+    return { top: toY(yTop), bottom: toY(yBot), side: Math.max(Math.abs(toX(k.side)), Math.abs(toX(-k.side))) };
   }
 
   /** Aims the camera so the whole terminal fits inside the area not covered by the HUD. */
@@ -278,7 +297,10 @@ export class TerminalStage {
       dist = hi;
       place();
       const b = bbox();
-      const dy = (b.minY + b.maxY) / 2 - (u.top + u.bottom) / 2;
+      // spare vertical room goes mostly to the bottom: the crowd starts right under the HUD like the reference
+      const total = Math.max(0, (u.top - b.maxY) + (b.minY - u.bottom));
+      const wanted = u.top - 0.3 * total - (b.maxY - b.minY) / 2;
+      const dy = (b.minY + b.maxY) / 2 - wanted;
       const H = dist * Math.tan((CAMERA.fov * PI) / 360);
       target.addScaledVector(up, dy * H);
     }
@@ -289,7 +311,7 @@ export class TerminalStage {
   project(x, y, z) {
     const q = v3(x, y, z).project(this.camera);
     const R = this.rect;
-    return { x: (((q.x * 0.5 + 0.5) * R.ww - R.left) / R.width) * GAME_W, y: (((1 - (q.y * 0.5 + 0.5)) * R.wh - R.top) / R.height) * GAME_H };
+    return { x: (((q.x * 0.5 + 0.5) * R.ww - R.left) / R.width) * GAME_W, y: (((1 - (q.y * 0.5 + 0.5)) * R.wh - R.top) / R.height) * this.designH };
   }
 
   _buildLights() {
@@ -370,8 +392,8 @@ export class TerminalStage {
     });
     const visLane = Math.floor((lanes[0].len - 0.6) / ALONG) * QW;
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: cz - 3.9, cz,
-      bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * 1.12),
+      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: cz - 3.4, cz,
+      bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, visLane, theme,
     };
     const L = this.L;
@@ -426,13 +448,16 @@ export class TerminalStage {
     curb.receiveShadow = true;
     lg.add(curb);
     this._buildProps(lg, theme, Rr);
+    // little white gate booth at the edge of the road
+    this._box(lg, 1.0, 0.75, 0.7, 0xf4f6fb, 2.3, 0.37, ROAD_Z + 0.55, { shadow: true });
+    this._box(lg, 1.12, 0.1, 0.82, 0x8a93a8, 2.3, 0.8, ROAD_Z + 0.55, { shadow: true });
 
     // 4 active bays, the VIP bay (leftmost) and three green "+" slots: thin rounded outlines painted on the asphalt
     this.bayFrames = [];
     this.bayMeshes = [];
     for (let i = 0; i < TOTAL_BAYS; i++) {
       const mat = new THREE.MeshBasicMaterial({ map: bayTexture('bay'), transparent: true, color: COLORS_UI.free });
-      const m = new THREE.Mesh(sharedGeo('bayplane', () => new THREE.PlaneGeometry(1.0, BAY_LEN).rotateX(-PI / 2)), mat);
+      const m = new THREE.Mesh(sharedGeo('bayplane', () => new THREE.PlaneGeometry(BAY_W, BAY_LEN).rotateX(-PI / 2)), mat);
       m.position.set(L.bayX[i], 0.03, NOSE_Z + BAY_LEN / 2);
       m.rotation.y = TILT;
       lg.add(m);
@@ -662,7 +687,7 @@ export class TerminalStage {
     const px = -AXZ; const pz = AXX; // sideways unit vector of a bay
     for (let k = 0; k < TOTAL_BAYS; k++) {
       const cx = this.L.bayX[k]; const cz = NOSE_Z + BAY_LEN / 2;
-      const quad = [[-0.55, -BAY_LEN / 2], [0.55, -BAY_LEN / 2], [0.55, BAY_LEN / 2], [-0.55, BAY_LEN / 2]].map(([sx, sa]) => this.project(cx + px * sx + AXX * -sa, 0, cz + pz * sx + AXZ * -sa));
+      const quad = [[-0.62, -BAY_LEN / 2], [0.62, -BAY_LEN / 2], [0.62, BAY_LEN / 2], [-0.62, BAY_LEN / 2]].map(([sx, sa]) => this.project(cx + px * sx + AXX * -sa, 0, cz + pz * sx + AXZ * -sa));
       let inside = false;
       for (let i = 0, j = 3; i < 4; j = i++) {
         const a = quad[i]; const b = quad[j];
@@ -760,7 +785,7 @@ export class TerminalStage {
   pick(x, y) {
     if (!this.ok || !this.hitList.length) return -1;
     const R = this.rect;
-    this.raycaster.setFromCamera({ x: ((R.left + (x / GAME_W) * R.width) / R.ww) * 2 - 1, y: -(((R.top + (y / GAME_H) * R.height) / R.wh) * 2 - 1) }, this.camera);
+    this.raycaster.setFromCamera({ x: ((R.left + (x / GAME_W) * R.width) / R.ww) * 2 - 1, y: -(((R.top + (y / this.designH) * R.height) / R.wh) * 2 - 1) }, this.camera);
     this.lg.updateMatrixWorld(true);
     const hits = this.raycaster.intersectObjects(this.hitList, false);
     return hits.length ? hits[0].object.userData.index : -1;

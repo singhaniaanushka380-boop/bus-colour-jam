@@ -28,9 +28,9 @@ const PILL = { x: 615, y: 376, w: 520 };
 export function openPausePanel(scene, { levelText, onClose, onRestart }) {
   if (!scene.textures.exists('pause_panel')) return null;
   const root = scene.add.container(0, 0).setDepth(1000);
-  const dim = scene.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x0b1230, 0.72).setInteractive();
+  const dim = scene.add.rectangle(GAME_W / 2, scene.scale.height / 2, GAME_W, scene.scale.height, 0x0b1230, 0.72).setInteractive();
   root.add(dim);
-  const c = scene.add.container(GAME_W / 2, GAME_H / 2 - 10).setScale(0.6 * SC).setAlpha(0);
+  const c = scene.add.container(GAME_W / 2, scene.scale.height / 2 - 10).setScale(0.6 * SC).setAlpha(0);
   root.add(c);
   c.add(scene.add.image(0, 0, 'pause_panel').setDisplaySize(ART_W, ART_H));
 

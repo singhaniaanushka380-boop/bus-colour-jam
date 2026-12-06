@@ -200,10 +200,10 @@ export function openSpinPanel(scene, opts = {}) {
   if (!scene.textures.exists('spin_panel') || !scene.textures.exists('spin_wheel')) return openPlainSpinPanel(scene, opts);
 
   const root = scene.add.container(0, 0).setDepth(1000);
-  const dim = scene.add.rectangle(GAME_W / 2, GAME_H / 2, GAME_W, GAME_H, 0x0b1230, 0.72).setInteractive();
+  const dim = scene.add.rectangle(GAME_W / 2, scene.scale.height / 2, GAME_W, scene.scale.height, 0x0b1230, 0.72).setInteractive();
   root.add(dim);
   const OX = GAME_W / 2;
-  const OY = GAME_H / 2 - 20;
+  const OY = scene.scale.height / 2 - 20;
   const c = scene.add.container(OX, OY).setScale(0.6 * SC).setAlpha(0);
   root.add(c);
   c.add(scene.add.image(0, 0, 'spin_panel').setDisplaySize(ART_W, ART_H));

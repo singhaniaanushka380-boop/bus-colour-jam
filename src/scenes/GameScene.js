@@ -58,6 +58,10 @@ export class GameScene extends Phaser.Scene {
     this.moveCount = 0;
     this.assists = { undos: 0, hints: 0, restarts: this.carriedRestarts, mistakes: 0 };
 
+    // tall phones: the design space grows taller than 960 so the HUD sits at the top and the dock at the very bottom (no empty bars)
+    this.designH = Math.round(Math.min(1300, Math.max(GAME_H, (GAME_W * window.innerHeight) / Math.max(1, window.innerWidth))));
+    if (this.designH !== this.scale.height) this.scale.setGameSize(GAME_W, this.designH);
+    this.stage.setDesignHeight(this.designH);
     this.stage.load(this.level);
     this.stage.sync(this.state);
     this.stage.show();
@@ -65,7 +69,7 @@ export class GameScene extends Phaser.Scene {
     this.resetFlow();
 
     this.input.setTopOnly(true);
-    this.tapZone = this.add.zone(0, 0, GAME_W, GAME_H).setOrigin(0).setInteractive().setDepth(1);
+    this.tapZone = this.add.zone(0, 0, GAME_W, this.designH).setOrigin(0).setInteractive().setDepth(1);
     this.tapZone.on('pointerdown', (p) => this.onTap(p.x, p.y));
 
     this.hud = new HUD(this, this.level, {
@@ -89,6 +93,8 @@ export class GameScene extends Phaser.Scene {
       this.hud?.destroy();
       this.stage.anim.clear();
       this.stage.hide();
+      this.scale.setGameSize(GAME_W, GAME_H);
+      this.stage.setDesignHeight(GAME_H);
     });
 
     if (this.level.tip) this.showTip(this.level.tip);
