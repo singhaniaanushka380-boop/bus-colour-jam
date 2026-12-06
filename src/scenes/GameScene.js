@@ -111,7 +111,7 @@ export class GameScene extends Phaser.Scene {
     this.pills = Array.from({ length: TOTAL_BAYS }, (_, i) => {
       const bb = st.bayBadge(i);
       const p = st.project(bb.x, bb.y, bb.z);
-      return { x: p.x, y: p.y, g: this.add.graphics().setDepth(20), t: UI.text(this, p.x, p.y, '', 13, { thick: 3 }).setDepth(21) };
+      return { x: p.x, y: p.y, g: this.add.graphics().setDepth(20), t: UI.text(this, p.x, p.y, '', 17, { thick: 5 }).setDepth(21) };
     });
     this.labels = this.pills.flatMap((q) => [q.g, q.t]);
     this.pills.forEach((q) => { q.g.setVisible(false); q.t.setVisible(false); });
@@ -120,9 +120,7 @@ export class GameScene extends Phaser.Scene {
   setPill(bay, busIdx, fill) {
     const q = this.pills[bay];
     const b = this.level.buses[busIdx];
-    const col = COLORS[this.stage.buses[busIdx].obj.color].main;
-    q.g.clear().fillStyle(col, 1).fillRoundedRect(q.x - 17, q.y - 9, 34, 18, 6).lineStyle(2, 0xffffff, 0.9).strokeRoundedRect(q.x - 17, q.y - 9, 34, 18, 6);
-    q.g.setVisible(true);
+    q.g.clear().setVisible(false); // no box behind the number: just the seats-left number under the bay
     q.t.setText(`${b.seats - fill}`).setVisible(true);
   }
 
