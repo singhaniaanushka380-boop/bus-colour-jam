@@ -36,7 +36,8 @@ const ALONG = 0.55; // spacing between rows along the lane
 const PS = 0.86; // passenger scale
 const ISL_X = 2.26; // the small island inside the ring
 const ISL_Z = 0.57;
-const RING_END = 5; // the two lanes stop this many degrees short of the top of the ring
+const ARM_LEN = 3.2; // the arms rise this far above the ring centre line
+const BAND_A = 24; // the band over the top of the ring covers this many degrees to each side of the top
 const RING_DROP = 4.4; // ring centre sits this far north of the exit line Q_BOT
 const PAX_Y = 0.04;
 const POOL_EXTRA = 12;
@@ -401,18 +402,21 @@ export class TerminalStage {
     const Rr = Math.max(Rr0, (ISL_X + LANE_W) * cs + 0.6);
     const LW = LANE_W * cs; const IX = ISL_X * cs; const IZ = ISL_Z * cs;
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
-    // Crowd: a full oval RING, exactly 4 passengers wide (4 tracks = concentric ellipses round a small island). Two lanes start
-    // at the exit (bottom of the ring, next to the neck), one runs up the left side, the other up the right side, and they
-    // meet at the top. Row r of a lane stands at the same ring angle on all four tracks.
+    // Crowd: an oval RING, exactly 4 passengers wide (4 tracks = concentric ellipses round a small island), with an ARM
+    // rising straight up on each side. Lane 0/1 (left/right) start at the exit (bottom of the ring, next to the neck), run up
+    // the side of the ring and carry on up the arm. Lane 2 is the band across the top of the ring between the two arms.
+    // Row r of a lane stands at the same ring angle (or height) on all four tracks.
     const cz = Q_BOT - RING_DROP * cs;
+    const armLen = ARM_LEN * cs;
     const lanes = [-1, 1].map((sgn) => {
       const trackPts = (q) => {
         const out = [];
         const rx = IX + q; const rz = IZ + q;
-        for (let a = 174; a >= RING_END; a -= 2) {
+        for (let a = 174; a >= 90; a -= 2) {
           const t = (a * PI) / 180;
           out.push([sgn * rx * Math.sin(t), cz - rz * Math.cos(t)]);
         }
+        for (let k = 1; k <= 12; k++) out.push([sgn * rx, cz - (k / 12) * armLen]);
         return out;
       };
       const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LW));
@@ -421,6 +425,22 @@ export class TerminalStage {
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
       return { pts, cum, len: cum[cum.length - 1], tracks, sgn };
     });
+    {
+      const trackPts = (q) => {
+        const out = [];
+        const rx = IX + q; const rz = IZ + q;
+        for (let a = -BAND_A; a <= BAND_A; a += 2) {
+          const t = (a * PI) / 180;
+          out.push([rx * Math.sin(t), cz - rz * Math.cos(t)]);
+        }
+        return out;
+      };
+      const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LW));
+      const pts = trackPts(LW / 2);
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      lanes.push({ pts, cum, len: cum[cum.length - 1], tracks, sgn: 0 });
+    }
     const along = ALONG * cs;
     const visOf = lanes.map((ln) => Math.floor((ln.len - 0.6 * cs) / along) * QW);
     this.L = {
@@ -453,10 +473,19 @@ export class TerminalStage {
     const rails = [];
     const push = (pts, closed = false) => { if (pts.length > 1) rails.push({ pts, closed }); };
     const ell = (rx, rz, a0, a1, step) => { const o = []; for (let a = a0; a <= a1; a += step) { const t = (a * PI) / 180; o.push([rx * Math.sin(t), cz - rz * Math.cos(t)]); } return o; };
+    const OX = IX + LW + 0.2; const OZ = IZ + LW + 0.2;
     push(ell(IX - 0.14, IZ - 0.14, 0, 360, 4), true);
-    const neckA = (Math.asin(1.3 * cs / (IX + LW + 0.2)) * 180) / PI; // angle of the neck opening seen from the ring centre
-    push(ell(IX + LW + 0.2, IZ + LW + 0.2, 0, 180 - neckA, 3));
-    push(ell(-(IX + LW + 0.2), IZ + LW + 0.2, 0, 180 - neckA, 3));
+    const neckA = (Math.asin(Math.min(1, (1.3 * cs) / OX)) * 180) / PI; // angle of the neck opening seen from the ring centre
+    const topA = (Math.asin(Math.min(1, (IX - 0.14) / OX)) * 180) / PI; // where the top rail meets the inner wall of an arm
+    [-1, 1].forEach((sg) => {
+      // outer rail: ring bottom (open at the neck) -> side of the ring -> up the arm
+      const o = ell(sg * OX, OZ, 180 - neckA, 90, -3).map(([x, z]) => [x, z]);
+      o.push([sg * OX, cz - armLen]);
+      push(o);
+      // inner wall of the arm, from the island up to the arm top
+      push([[sg * (IX - 0.14), cz], [sg * (IX - 0.14), cz - armLen]]);
+    });
+    push(ell(OX, OZ, -topA, topA, 3)); // rail over the top of the ring, between the arms
     push([[-1.25 * cs, cz + IZ + LW + 0.15], [-1.25 * cs, Q_BOT + 0.4]]);
     push([[1.25 * cs, cz + IZ + LW + 0.15], [1.25 * cs, Q_BOT + 0.4]]);
     const curbMat = lambert(0xf6f8fc);
