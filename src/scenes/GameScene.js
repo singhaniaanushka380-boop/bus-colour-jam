@@ -119,9 +119,9 @@ export class GameScene extends Phaser.Scene {
 
   setPill(bay, busIdx, fill) {
     const q = this.pills[bay];
-    const b = this.level.buses[busIdx];
-    q.g.clear().setVisible(false); // no box behind the number: just the seats-left number under the bay
-    q.t.setText(`${b.seats - fill}`).setVisible(true);
+    // nothing is shown under the bays any more (no box, no number)
+    q.g.clear().setVisible(false);
+    q.t.setVisible(false);
   }
 
   refreshLabels() {
