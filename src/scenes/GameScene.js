@@ -13,7 +13,6 @@ import { HUD } from '../ui/HUD.js';
 import { adManager } from '../systems/AdManager.js';
 import { UI, Fx } from '../ui/UIManager.js';
 
-const NOSE_Z_BADGE = 0.78; // z just below the bays (world units)
 const FAIL_TIPS = [
   'Only the FRONT passenger boards. Park the vehicle whose colour matches him!',
   'A vehicle nobody is waiting for blocks a precious bay. Keep one bay free!',
@@ -104,14 +103,14 @@ export class GameScene extends Phaser.Scene {
   // ------------------------------------------------------------------ labels projected from 3D
   buildLabels() {
     const st = this.stage;
-    const L = st.L;
     const mk = (x, y, z, size, color = '#ffffff') => {
       const p = st.project(x, y, z);
       return UI.text(this, p.x, p.y, '', size, { color, thick: 4 }).setDepth(20);
     };
     // remaining-seat badge under every bay (coloured like the vehicle), as in the reference
     this.pills = Array.from({ length: TOTAL_BAYS }, (_, i) => {
-      const p = st.project(L.bayX[i], 0.05, NOSE_Z_BADGE);
+      const bb = st.bayBadge(i);
+      const p = st.project(bb.x, bb.y, bb.z);
       return { x: p.x, y: p.y, g: this.add.graphics().setDepth(20), t: UI.text(this, p.x, p.y, '', 13, { thick: 3 }).setDepth(21) };
     });
     this.labels = this.pills.flatMap((q) => [q.g, q.t]);
@@ -287,19 +286,20 @@ export class GameScene extends Phaser.Scene {
         const ok = await (this.arrive[ev.bus] || Promise.resolve(true)); // passengers start once the vehicle is in its bay
         if (!ok || !this.alive(tk)) return { done: Promise.resolve(false) };
         const col = COLORS[ev.color];
-        const job = st.boardOne(ev.bus, ev.bay).then((done) => {
+        const job = st.boardOne(ev.bus, ev.bay, ev.seat).then((done) => {
           if (!done || !this.alive(tk)) return;
           this.shownBoarded++;
           this.hud.setProgress(this.shownBoarded);
           this.labelBay(ev.bay, ev.bus, ev.seat + 1);
           gm.audio.sfx('board', Math.min(7, ev.seat));
-          const p = st.project(st.L.bayX[ev.bay], 1, st.parkZ(3));
+          const bw = st.bayWorld(ev.bay, 2);
+          const p = st.project(bw.x, 1, bw.z);
           Fx.burst(this, p.x, p.y, { color: col.light, count: 5, speed: 45, life: 350 });
         });
         if (!boards.has(ev.bus)) boards.set(ev.bus, []);
         boards.get(ev.bus).push(job);
         jobs.push(job);
-        await this.wait(35);
+        await this.wait(ev.seat % 4 === 3 ? 230 : 35); // passengers go in rows of four
       } else if (ev.type === 'depart') {
         // the vehicle is full: it pulls out at once, the moment its last passenger is inside
         jobs.push(Promise.all(boards.get(ev.bus) || []).then(() => this.departNow(ev, tk)));
@@ -314,7 +314,8 @@ export class GameScene extends Phaser.Scene {
     gm.audio.sfx('depart');
     this.pills[ev.bay].g.setVisible(false);
     this.pills[ev.bay].t.setVisible(false);
-    const p = st.project(st.L.bayX[ev.bay], 1, st.parkZ(3));
+    const bw = st.bayWorld(ev.bay, 2);
+    const p = st.project(bw.x, 1, bw.z);
     Fx.burst(this, p.x, p.y, { color: 0xffffff, count: 12, speed: 70, life: 520 });
     Fx.ring(this, p.x, p.y, COLORS[st.buses[ev.bus].obj.color].main);
     // the bay counts as free for the next vehicle as soon as this one has pulled clear of it

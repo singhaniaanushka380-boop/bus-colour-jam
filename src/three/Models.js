@@ -1,8 +1,8 @@
-// Procedural 3D models: three glossy toy vehicles (small cars 4/8 seats, minivans 12/16, coaches 24/32/40) with windows, wheels,
-// headlights and ONE white direction arrow on the roof, a tunnel garage, and the geometry for the instanced
-// stickman passengers (pill body, head, swinging arms and legs).
+// Models: flat top-down vehicle sprites (beetle 12, sedan 16, van 24, long van 32, bus 40 seats; roof arrow baked into the art),
+// a tunnel garage, and the geometry for the instanced glossy passenger pawns.
 import * as THREE from 'three';
 import { COLORS } from '../config.js';
+import { CELLS_BY_CAP, SEATS_BY_CAP } from '../data/levelFormat.js';
 
 // ---- shared resources (never disposed with a level)
 const shared = new Set();
@@ -49,19 +49,6 @@ const geo = (key, make) => {
 /** Cached geometry for repeated scenery pieces (kept for the whole session). */
 export const sharedGeo = geo;
 
-function arrowShape() {
-  const s = new THREE.Shape();
-  s.moveTo(-0.4, -0.09);
-  s.lineTo(0.0, -0.09);
-  s.lineTo(0.0, -0.27);
-  s.lineTo(0.42, 0);
-  s.lineTo(0.0, 0.27);
-  s.lineTo(0.0, 0.09);
-  s.lineTo(-0.4, 0.09);
-  s.closePath();
-  return s;
-}
-
 function questionTexture() {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 128;
@@ -95,115 +82,102 @@ const M = {
 };
 export const MYSTERY_HEX = 0x30343d;
 
-// per type: body height, cabin height, cabin length factor, cabin x shift, width
-const TYPES = {
-  2: { name: 'Compact Car', lowerH: 0.3, cabinH: 0.26, cabinK: 0.6, cabinShift: -0.08, wid: 0.78, wheels: 2 },
-  3: { name: 'Minivan', lowerH: 0.34, cabinH: 0.42, cabinK: 0.86, cabinShift: -0.04, wid: 0.8, wheels: 2 },
-  4: { name: 'Bus', lowerH: 0.4, cabinH: 0.5, cabinK: 0.94, cabinShift: 0, wid: 0.86, wheels: 3 },
-  5: { name: 'Coach', lowerH: 0.4, cabinH: 0.5, cabinK: 0.95, cabinShift: 0, wid: 0.86, wheels: 3 },
-  6: { name: 'Mega Bus', lowerH: 0.42, cabinH: 0.5, cabinK: 0.96, cabinShift: 0, wid: 0.88, wheels: 4 },
-};
+// ---- vehicles: flat top-down sprites (public/assets/veh/v<seats>_<colour>.webp) lying on the ground, nose = image top.
+// Aspect ratio (width / length) of every sprite; the plane is `len - 0.1` cells long.
+const ASPECT = { 3: 151 / 304, 4: 137 / 304, 5: 131 / 304, 6: 169 / 464, 7: 133 / 464 };
+const TYPE_NAMES = { 3: 'Beetle', 4: 'Sedan', 5: 'Van', 6: 'Long Van', 7: 'Bus' };
+const loader = new THREE.TextureLoader();
+const vehTex = new Map();
+function vehicleTexture(cap, colorName) {
+  const key = `${SEATS_BY_CAP[cap]}_${colorName}`;
+  if (!vehTex.has(key)) {
+    const t = keep(loader.load(`assets/veh/v${key}.webp`));
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
+    vehTex.set(key, t);
+  }
+  return vehTex.get(key);
+}
 
 /**
- * Vehicle facing +X, centred on the origin, wheels on y=0. `len` = grid cells long (2 car, 3 minivan, 4 bus).
- * `mystery` vehicles are painted slate with a "?" until revealed.
+ * Vehicle facing +X, centred on the origin, lying flat. `cap` = capacity class 3..7 (12/16/24/32/40 seats).
+ * `mystery` vehicles use the dark "mystery" sprite with a "?" until revealed.
  */
-export function buildVehicle(colorName, len, mystery = false) {
-  const T = TYPES[len];
-  const L = len - 0.14;
+export function buildVehicle(colorName, cap, mystery = false) {
+  const len = CELLS_BY_CAP[cap];
+  const L = len - 0.1;
+  const W = Math.min(0.98, L * ASPECT[cap]);
   const g = new THREE.Group();
-  const real = COLORS[colorName].main;
-  const paint = new THREE.MeshStandardMaterial({ color: mystery ? MYSTERY_HEX : real, roughness: 0.24, metalness: 0.08 });
-  const baseY = 0.17;
-  const lower = new THREE.Mesh(geo(`vl${len}`, () => slab(L, T.wid, T.lowerH, 0.22)), paint);
-  lower.position.y = baseY + T.lowerH / 2 + 0.04;
-  const cabLen = (L - 0.1) * T.cabinK;
-  const cabin = new THREE.Mesh(geo(`vc${len}`, () => slab(cabLen, T.wid - 0.1, T.cabinH, 0.2)), paint);
-  const cabY = baseY + T.lowerH + 0.08 + T.cabinH / 2;
-  cabin.position.set(L * T.cabinShift, cabY, 0);
-  [lower, cabin].forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
-  const roofY = cabY + T.cabinH / 2 + 0.04;
+  const planeGeo = geo(`vp${cap}`, () => new THREE.PlaneGeometry(W, L).rotateX(-Math.PI / 2).rotateY(-Math.PI / 2));
+  const mat = new THREE.MeshBasicMaterial({ map: vehicleTexture(cap, mystery ? 'mystery' : colorName), transparent: true, depthWrite: false });
+  const body = new THREE.Mesh(planeGeo, mat);
+  body.position.y = 0.06;
+  body.renderOrder = 10;
+  g.add(body);
+  // crossfade layer (colour changes / mystery reveal) and glow layer (hint, blocked flash)
+  const fadeMat = new THREE.MeshBasicMaterial({ map: vehicleTexture(cap, colorName), transparent: true, opacity: 0, depthWrite: false });
+  const fade = new THREE.Mesh(planeGeo, fadeMat);
+  fade.position.y = 0.062;
+  fade.renderOrder = 11;
+  fade.visible = false;
+  g.add(fade);
+  const glowMat = new THREE.MeshBasicMaterial({ map: vehicleTexture(cap, colorName), transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const glowMesh = new THREE.Mesh(planeGeo, glowMat);
+  glowMesh.position.y = 0.064;
+  glowMesh.renderOrder = 12;
+  glowMesh.visible = false;
+  g.add(glowMesh);
 
-  const sideGlass = geo(`vg${len}`, () => new THREE.BoxGeometry(cabLen - 0.3, T.cabinH * 0.55, 0.02));
-  const halfW = (T.wid - 0.1) / 2 + 0.045;
-  [-1, 1].forEach((s) => {
-    const w = new THREE.Mesh(sideGlass, M.glass);
-    w.position.set(cabin.position.x - 0.02, cabY + 0.01, s * halfW);
-    g.add(w);
-  });
-  const wind = new THREE.Mesh(geo(`vw${len}`, () => new THREE.BoxGeometry(0.02, T.cabinH * 0.55, T.wid - 0.32)), M.glass);
-  wind.position.set(cabin.position.x + cabLen / 2 + 0.045, cabY + 0.01, 0);
-  g.add(wind);
-
-  // headlights + tail lights
-  const lamp = geo('lamp', () => new THREE.SphereGeometry(0.075, 8, 6));
-  [-1, 1].forEach((s) => {
-    const h = new THREE.Mesh(lamp, M.head);
-    h.position.set(L / 2 + 0.03, baseY + 0.2, s * (T.wid / 2 - 0.2));
-    g.add(h);
-    const t = new THREE.Mesh(lamp, M.tail);
-    t.position.set(-L / 2 - 0.03, baseY + 0.2, s * (T.wid / 2 - 0.2));
-    t.scale.set(0.7, 0.8, 1.1);
-    g.add(t);
-  });
-
-  const tyre = geo('tyre', () => new THREE.CylinderGeometry(0.17, 0.17, 0.12, 14).rotateX(Math.PI / 2));
-  const hub = geo('hub', () => new THREE.CylinderGeometry(0.08, 0.08, 0.13, 10).rotateX(Math.PI / 2));
-  const xs = T.wheels === 4 ? [L / 2 - 0.42, L / 6, -L / 6, -(L / 2 - 0.42)] : T.wheels === 3 ? [L / 2 - 0.42, 0, -(L / 2 - 0.42)] : [L / 2 - 0.4, -(L / 2 - 0.4)];
-  xs.forEach((x) => {
-    [-1, 1].forEach((s) => {
-      const w = new THREE.Mesh(tyre, M.tyre);
-      w.position.set(x, 0.17, s * (T.wid / 2 - 0.02));
-      w.castShadow = true;
-      g.add(w);
-      const hb = new THREE.Mesh(hub, M.hub);
-      hb.position.set(x, 0.17, s * (T.wid / 2 - 0.02));
-      g.add(hb);
-    });
-  });
-
-  // direction arrow on the roof (white, dark outline)
-  const arrowGeo = geo('arrow', () => new THREE.ShapeGeometry(arrowShape()).rotateX(-Math.PI / 2));
-  const k = len === 2 ? 0.9 : 1.15;
-  const ax = cabin.position.x + (len === 2 ? 0.0 : 0.05);
-  const edge = new THREE.Mesh(arrowGeo, M.arrowEdge);
-  edge.position.set(ax, roofY + 0.004, 0);
-  edge.scale.set(1.2 * k, 1, 1.3 * k);
-  g.add(edge);
-  const arrow = new THREE.Mesh(arrowGeo, M.arrow);
-  arrow.position.set(ax, roofY + 0.012, 0);
-  arrow.scale.set(k, 1, k);
-  g.add(arrow);
-
-  // "?" decal for mystery vehicles
   if (!qTex) qTex = keep(questionTexture());
   const qMat = new THREE.MeshBasicMaterial({ map: qTex, transparent: true, depthWrite: false });
   const q = new THREE.Mesh(geo('qplane', () => new THREE.PlaneGeometry(0.62, 0.62).rotateX(-Math.PI / 2)), qMat);
-  q.position.set(-L / 2 + 0.55 + (len === 2 ? 0.1 : 0), roofY + 0.02, 0);
+  q.position.set(-L / 2 + 0.55, 0.07, 0);
+  q.renderOrder = 13;
   q.visible = mystery;
   g.add(q);
 
-  const hit = new THREE.Mesh(geo(`hit${len}`, () => new THREE.BoxGeometry(len + 0.1, 1.2, 1.1)), M.hit);
-  hit.position.y = 0.55;
+  const hit = new THREE.Mesh(geo(`hit${cap}`, () => new THREE.BoxGeometry(L, 0.5, Math.max(W, 0.9))), M.hit);
+  hit.position.y = 0.2;
   g.add(hit);
 
   const api = {
-    group: g, color: colorName, len, type: T.name, paint, hit, index: -1, mystery, revealed: !mystery, decal: q, decalMat: qMat,
-    /** emissive tint (0 = none) used for hint pulse / blocked flash */
+    group: g, color: colorName, len, cap, type: TYPE_NAMES[cap], hit, index: -1, mystery, revealed: !mystery, decal: q, decalMat: qMat,
+    /** additive tint (0 = none) used for the hint pulse / blocked flash */
     glow(hex, amount) {
-      paint.emissive.setHex(hex);
-      paint.emissiveIntensity = amount;
+      glowMesh.visible = amount > 0.001;
+      glowMat.color.setHex(hex || 0xffffff);
+      glowMat.opacity = Math.min(1, amount);
+    },
+    /** Draws `colorName` over the current look with opacity t (0..1); at t >= 1 the base sprite switches. */
+    blendTo(colorName2, t) {
+      fadeMat.map = vehicleTexture(cap, colorName2);
+      fadeMat.needsUpdate = true;
+      fade.visible = t > 0 && t < 1;
+      fadeMat.opacity = t;
+      if (t >= 1) {
+        mat.map = fadeMat.map;
+        mat.needsUpdate = true;
+        glowMat.map = fadeMat.map;
+        glowMat.needsUpdate = true;
+      }
+    },
+    setLook(name) {
+      mat.map = vehicleTexture(cap, name);
+      mat.needsUpdate = true;
+      glowMat.map = vehicleTexture(cap, name === 'mystery' ? api.color : name);
+      glowMat.needsUpdate = true;
+      fade.visible = false;
     },
     setColor(name) {
       api.color = name;
-      if (api.revealed) paint.color.setHex(COLORS[name].main);
+      if (api.revealed) api.setLook(name);
     },
     setRevealed(on) {
       api.revealed = on;
-      paint.color.setHex(on ? COLORS[api.color].main : MYSTERY_HEX);
+      api.setLook(on ? api.color : 'mystery');
       q.visible = !on && api.mystery;
     },
-    dispose() { paint.dispose(); qMat.dispose(); },
+    dispose() { mat.dispose(); fadeMat.dispose(); glowMat.dispose(); qMat.dispose(); },
   };
   hit.userData.bus = api;
   return api;
