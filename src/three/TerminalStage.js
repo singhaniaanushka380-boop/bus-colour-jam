@@ -29,9 +29,12 @@ const ROAD_Z = 1.2; // road in front of the bays
 const DEP_Z = -3.75; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
-const LAT = 0.8; // sideways spacing
-const ALONG = 0.8; // spacing along the lane
-const PS = 1.2; // passenger scale (small, like the reference)
+const LANE_W = 2.2; // width of the crowd lane = four tracks of passengers
+const ALONG = 0.55; // spacing between rows along the lane
+const PS = 0.86; // passenger scale
+const ISL_X = 2.26; // the small island inside the ring
+const ISL_Z = 0.57;
+const RING_DROP = 4.4; // ring centre sits this far north of the exit line Q_BOT
 const PAX_Y = 0.04;
 const POOL_EXTRA = 12;
 
@@ -336,32 +339,38 @@ export class TerminalStage {
     this.level = level;
     const { w, h } = level;
     const lotCZ = ROAD_Z + 0.9 + h / 2;
-    const Rr = Math.max(w / 2 + 1.5, 5.6);
+    const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
-    // two thick crowd lanes (5 abreast) come down from the top of the screen on both sides, curve round the island
-    // and meet at the exit gap in the bottom centre - passengers stand in colour blocks across the lane
-    const sx = (Rr - 1.85) / 0.78; // lane centre-lines are given as fractions of the width
-    const baseLane = [[-0.06, -2.35], [-0.36, -2.4], [-0.62, -3.5], [-0.78, -6], [-0.76, -9], [-0.64, -12.5], [-0.55, -17]];
-    const lanes = [1, -1].map((sgn) => {
-      const raw = baseLane.map(([x, z]) => v3(sgn * x * sx, 0, Q_BOT + z));
-      const sm = smoothPath(raw, 1.6, 9);
-      const pts = []; const cum = [0];
-      // resample every ~0.1 along the curve
-      let acc = 0;
-      pts.push([sm[0].x, sm[0].z]);
-      for (let i = 1; i < sm.length; i++) {
-        const dx = sm[i].x - sm[i - 1].x; const dz = sm[i].z - sm[i - 1].z;
-        const d = Math.hypot(dx, dz);
-        if (d < 1e-6) continue;
-        acc += d;
-        pts.push([sm[i].x, sm[i].z]);
-        cum.push(acc);
-      }
-      return { pts, cum, len: acc };
+    // Crowd lanes: each of the two lanes is exactly 4 passengers wide. A lane starts at the exit (the bottom of the oval ring,
+    // next to the neck), runs round half of the ring (tracks = concentric ellipses round a small island) and then flares out
+    // into an arm that reaches the top corner. Row r of a lane stands at the same ring angle on all four tracks.
+    const cz = Q_BOT - RING_DROP;
+    const lanes = [-1, 1].map((sgn) => {
+      const trackPts = (q) => {
+        const out = [];
+        const rx = ISL_X + q; const rz = ISL_Z + q;
+        for (let a = 174; a >= 80; a -= 2) {
+          const t = (a * PI) / 180;
+          out.push([sgn * rx * Math.sin(t), cz - rz * Math.cos(t)]);
+        }
+        const j = out[out.length - 1];
+        const topX = sgn * (3.6 + q); const topZ = cz - 3.2;
+        for (let k = 1; k <= 8; k++) {
+          const u = k / 8;
+          const e = u * u * (3 - 2 * u); // ease: the arm flares outward
+          out.push([j[0] + (topX - j[0]) * (0.35 * u + 0.65 * e), j[1] + (topZ - j[1]) * u]);
+        }
+        return out;
+      };
+      const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LANE_W));
+      const pts = trackPts(LANE_W / 2);
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      return { pts, cum, len: cum[cum.length - 1], tracks, sgn };
     });
-    const visLane = Math.floor((lanes[0].len - 1.2) / ALONG) * QW;
+    const visLane = Math.floor((lanes[0].len - 0.6) / ALONG) * QW;
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: Q_BOT - 8.6,
+      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: cz - 3.9, cz,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * 1.12),
       lanes, visLane, theme,
     };
@@ -385,23 +394,32 @@ export class TerminalStage {
     for (let i = 0; i <= w; i++) this._box(lot, 0.025, 0.02, h, theme.grid, i - w / 2, 0.01, 0, { receive: false });
     for (let j = 0; j <= h; j++) this._box(lot, w, 0.02, 0.025, theme.grid, 0, 0.01, j - h / 2, { receive: false });
 
-    // white curbs along both edges of both lanes (open at the exit gap)
-    const edge = QW * LAT / 2 + 0.3;
+    // white curbs: outer edge of the arms + ring, the island edge, and the two walls of the neck
     const curbPts = [];
+    const addCurb = (x, z, ang) => curbPts.push([x, z, ang]);
     lanes.forEach((ln) => {
-      for (let d = 0; d < ln.len; d += 0.3) {
-        const p = this._lanePtOf(ln, d);
-        for (const sgn of [-1, 1]) {
-          const x = p.x + -p.tz * edge * sgn; const z = p.z + p.tx * edge * sgn;
-          if (z < Q_BOT - 12) continue;
-          curbPts.push([x, z, Math.atan2(p.tz, p.tx)]);
+      const t0 = ln.tracks[0]; const t3 = ln.tracks[3];
+      const edge = (a, b, k, sign) => {
+        const ax = a[k][0]; const az = a[k][1];
+        const dx = ax - b[k][0]; const dz = az - b[k][1];
+        const l = Math.hypot(dx, dz) || 1;
+        return [ax + sign * (dx / l) * 0.3, az + sign * (dz / l) * 0.3];
+      };
+      let lastO = null; let lastI = null;
+      for (let k = 0; k < t3.length; k++) {
+        const o = edge(t3, t0, k, 1);
+        if (!(Math.abs(o[0]) < 1.35 && o[1] > cz + 1.2)) { // leave the neck open
+          if (!lastO || Math.hypot(o[0] - lastO[0], o[1] - lastO[1]) > 0.3) { addCurb(o[0], o[1], 0); lastO = o; }
         }
+        const i2 = edge(t0, t3, k, 1);
+        if (!lastI || Math.hypot(i2[0] - lastI[0], i2[1] - lastI[1]) > 0.3) { addCurb(i2[0], i2[1], 0); lastI = i2; }
       }
     });
-    const curb = new THREE.InstancedMesh(sharedGeo('curb', () => new THREE.BoxGeometry(0.34, 0.2, 0.16)), lambert(0xf3f5fa), curbPts.length);
+    for (let z = cz + ISL_Z + LANE_W + 0.3; z <= Q_BOT + 0.4; z += 0.3) { addCurb(-1.25, z, 0); addCurb(1.25, z, 0); }
+    const curb = new THREE.InstancedMesh(sharedGeo('curb', () => new THREE.BoxGeometry(0.34, 0.2, 0.2)), lambert(0xf3f5fa), curbPts.length);
     curbPts.forEach((c, i) => {
       this._d.position.set(c[0], 0.05, c[1]);
-      this._d.rotation.y = -c[2];
+      this._d.rotation.y = 0;
       this._d.updateMatrix();
       curb.setMatrixAt(i, this._d.matrix);
     });
@@ -553,27 +571,21 @@ export class TerminalStage {
     this.pawnDirty = true;
   }
 
-  _lanePtOf(ln, d) {
-    const { pts, cum, len } = ln;
-    const dd = Math.min(Math.max(d, 0), len);
-    let lo = 1; let hi = cum.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < dd) lo = mid + 1; else hi = mid; }
-    const a = pts[lo - 1]; const b = pts[lo];
-    const span = cum[lo] - cum[lo - 1] || 1;
-    const t = (dd - cum[lo - 1]) / span;
-    const tx = b[0] - a[0]; const tz = b[1] - a[1];
-    const tl = Math.hypot(tx, tz) || 1;
-    return { x: a[0] + tx * t, z: a[1] + tz * t, tx: tx / tl, tz: tz / tl };
-  }
-
-  /** World position of slot k (0 = front) of a lane: rows across the lane in snake order, so neighbours stay adjacent. */
+  /** World position of slot k (0 = front) of a lane: rows of four, one passenger per track, snake order so neighbours stay adjacent. */
   _slot(lane, k) {
     const row = Math.floor(k / QW);
     const c = k - row * QW;
-    const lat = row % 2 ? QW - 1 - c : c;
-    const p = this._lanePtOf(this.L.lanes[lane], 0.6 + row * ALONG);
-    const off = (lat - (QW - 1) / 2) * LAT;
-    return { x: p.x - p.tz * off, z: p.z + p.tx * off, yaw: heading(-p.tx, -p.tz) };
+    const track = row % 2 ? QW - 1 - c : c;
+    const ln = this.L.lanes[lane];
+    const d = Math.min(0.3 + row * ALONG, ln.len);
+    const { cum } = ln;
+    let lo = 1; let hi = cum.length - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
+    const span = cum[lo] - cum[lo - 1] || 1;
+    const f = Math.min(1, Math.max(0, (d - cum[lo - 1]) / span));
+    const a = ln.tracks[track][lo - 1]; const b = ln.tracks[track][lo];
+    const m0 = ln.pts[lo - 1]; const m1 = ln.pts[lo];
+    return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, yaw: heading(m0[0] - m1[0], m0[1] - m1[1]) };
   }
 
   slotXZ(lane, k) {
