@@ -7,6 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
+import { buildCrowd, slotOf } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -31,14 +32,7 @@ const ROAD_Z = -0.7; // road in front of the bays
 const DEP_Z = -4.3; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
-const LANE_W = 2.2; // width of the crowd lane = four tracks of passengers
-const ALONG = 0.55; // spacing between rows along the lane
 const PS = 0.86; // passenger scale
-const ISL_X = 2.26; // the small island inside the ring
-const ISL_Z = 0.57;
-const ARM_LEN = 3.2; // the arms rise this far above the ring centre line
-const BAND_A = 24; // the band over the top of the ring covers this many degrees to each side of the top
-const RING_DROP = 4.4; // ring centre sits this far north of the exit line Q_BOT
 const PAX_Y = 0.04;
 const POOL_EXTRA = 12;
 
@@ -396,55 +390,15 @@ export class TerminalStage {
     this.level = level;
     const { w, h } = level;
     const lotCZ = ROAD_Z + 0.9 + h / 2;
-    const Rr0 = Math.max(w / 2 + 1.5, 6.1);
-    // the crowd (ring, lanes, pawns) is scaled with the screen width so the ring fills about 3/4 of it, like the reference
-    const cs = Math.min(1.7, Math.max(1.2, (0.72 * (Rr0 + 0.4)) / (0.87 * (ISL_X + LANE_W + 0.3))));
-    const Rr = Math.max(Rr0, (ISL_X + LANE_W) * cs + 0.6);
-    const LW = LANE_W * cs; const IX = ISL_X * cs; const IZ = ISL_Z * cs;
+    const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
-    // Crowd: an oval RING, exactly 4 passengers wide (4 tracks = concentric ellipses round a small island), with an ARM
-    // rising straight up on each side. Lane 0/1 (left/right) start at the exit (bottom of the ring, next to the neck), run up
-    // the side of the ring and carry on up the arm. Lane 2 is the band across the top of the ring between the two arms.
-    // Row r of a lane stands at the same ring angle (or height) on all four tracks.
-    const cz = Q_BOT - RING_DROP * cs;
-    const armLen = ARM_LEN * cs;
-    const lanes = [-1, 1].map((sgn) => {
-      const trackPts = (q) => {
-        const out = [];
-        const rx = IX + q; const rz = IZ + q;
-        for (let a = 174; a >= 90; a -= 2) {
-          const t = (a * PI) / 180;
-          out.push([sgn * rx * Math.sin(t), cz - rz * Math.cos(t)]);
-        }
-        for (let k = 1; k <= 12; k++) out.push([sgn * rx, cz - (k / 12) * armLen]);
-        return out;
-      };
-      const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LW));
-      const pts = trackPts(LW / 2);
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      return { pts, cum, len: cum[cum.length - 1], tracks, sgn };
-    });
-    {
-      const trackPts = (q) => {
-        const out = [];
-        const rx = IX + q; const rz = IZ + q;
-        for (let a = -BAND_A; a <= BAND_A; a += 2) {
-          const t = (a * PI) / 180;
-          out.push([rx * Math.sin(t), cz - rz * Math.cos(t)]);
-        }
-        return out;
-      };
-      const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LW));
-      const pts = trackPts(LW / 2);
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      lanes.push({ pts, cum, len: cum[cum.length - 1], tracks, sgn: 0 });
-    }
-    const along = ALONG * cs;
+    // the crowd area (ring, U lanes, band) scales with the screen width
+    const cs = (Rr + 0.4) / 7.0;
+    const crowd = buildCrowd(cs, Q_BOT);
+    const { cz, lanes, along } = crowd;
     const visOf = lanes.map((ln) => Math.floor((ln.len - 0.6 * cs) / along) * QW);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: cz - 3.4 * cs, cz, cs, along,
+      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, visOf, theme,
     };
@@ -470,24 +424,7 @@ export class TerminalStage {
 
     // white curbs: solid, thick rails (continuous ribbons, not dots): the island, the outer edge of the ring (open at the
     // neck) and the two walls of the neck
-    const rails = [];
-    const push = (pts, closed = false) => { if (pts.length > 1) rails.push({ pts, closed }); };
-    const ell = (rx, rz, a0, a1, step) => { const o = []; for (let a = a0; a <= a1; a += step) { const t = (a * PI) / 180; o.push([rx * Math.sin(t), cz - rz * Math.cos(t)]); } return o; };
-    const OX = IX + LW + 0.2; const OZ = IZ + LW + 0.2;
-    push(ell(IX - 0.14, IZ - 0.14, 0, 360, 4), true);
-    const neckA = (Math.asin(Math.min(1, (1.3 * cs) / OX)) * 180) / PI; // angle of the neck opening seen from the ring centre
-    const topA = (Math.asin(Math.min(1, (IX - 0.14) / OX)) * 180) / PI; // where the top rail meets the inner wall of an arm
-    [-1, 1].forEach((sg) => {
-      // outer rail: ring bottom (open at the neck) -> side of the ring -> up the arm
-      const o = ell(sg * OX, OZ, 180 - neckA, 90, -3).map(([x, z]) => [x, z]);
-      o.push([sg * OX, cz - armLen]);
-      push(o);
-      // inner wall of the arm, from the island up to the arm top
-      push([[sg * (IX - 0.14), cz], [sg * (IX - 0.14), cz - armLen]]);
-    });
-    push(ell(OX, OZ, -topA, topA, 3)); // rail over the top of the ring, between the arms
-    push([[-1.25 * cs, cz + IZ + LW + 0.15], [-1.25 * cs, Q_BOT + 0.4]]);
-    push([[1.25 * cs, cz + IZ + LW + 0.15], [1.25 * cs, Q_BOT + 0.4]]);
+    const rails = crowd.rails;
     const curbMat = lambert(0xf6f8fc);
     curbMat.side = THREE.DoubleSide;
     rails.forEach((r) => {
@@ -646,19 +583,8 @@ export class TerminalStage {
 
   /** World position of slot k (0 = front) of a lane: rows of four, one passenger per track, snake order so neighbours stay adjacent. */
   _slot(lane, k) {
-    const row = Math.floor(k / QW);
-    const c = k - row * QW;
-    const track = row % 2 ? QW - 1 - c : c;
-    const ln = this.L.lanes[lane];
-    const d = Math.min(0.3 * this.L.cs + row * this.L.along, ln.len);
-    const { cum } = ln;
-    let lo = 1; let hi = cum.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
-    const span = cum[lo] - cum[lo - 1] || 1;
-    const f = Math.min(1, Math.max(0, (d - cum[lo - 1]) / span));
-    const a = ln.tracks[track][lo - 1]; const b = ln.tracks[track][lo];
-    const m0 = ln.pts[lo - 1]; const m1 = ln.pts[lo];
-    return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, yaw: heading(m0[0] - m1[0], m0[1] - m1[1]) };
+    const r = slotOf(this.L.crowd, this.L.cs, lane, k, QW);
+    return { x: r.x, z: r.z, yaw: heading(r.dx, r.dz) };
   }
 
   slotXZ(lane, k) {
