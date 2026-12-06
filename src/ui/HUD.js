@@ -9,6 +9,7 @@ import { gm } from '../systems/GameManager.js';
 export class HUD {
   constructor(scene, level, handlers) {
     this.scene = scene;
+    const DY = (scene.designH || 960) - 960; // extra height on tall phones: the dock sits at the very bottom
     this.total = level.totalPassengers;
     const depth = 500;
     this.parts = [];
@@ -51,9 +52,9 @@ export class HUD {
 
     // ---- bottom dock: three coin-priced boosters, small Restart
     const dock = keep(scene.add.graphics().setDepth(depth - 10));
-    dock.fillStyle(0x000000, 0.25).fillRoundedRect(0, 862, GAME_W, 110, { tl: 28, tr: 28, bl: 0, br: 0 });
-    dock.fillStyle(0x16244f, 0.96).fillRoundedRect(0, 868, GAME_W, 110, { tl: 28, tr: 28, bl: 0, br: 0 });
-    dock.fillStyle(0x3d8bff, 0.9).fillRoundedRect(0, 868, GAME_W, 5, { tl: 3, tr: 3, bl: 0, br: 0 });
+    dock.fillStyle(0x000000, 0.25).fillRoundedRect(0, 862 + DY, GAME_W, 110, { tl: 28, tr: 28, bl: 0, br: 0 });
+    dock.fillStyle(0x16244f, 0.96).fillRoundedRect(0, 868 + DY, GAME_W, 110, { tl: 28, tr: 28, bl: 0, br: 0 });
+    dock.fillStyle(0x3d8bff, 0.9).fillRoundedRect(0, 868 + DY, GAME_W, 5, { tl: 3, tr: 3, bl: 0, br: 0 });
 
     const tag = (x, y, cost) => {
       const c = keep(scene.add.container(x, y).setDepth(depth + 1));
@@ -67,15 +68,15 @@ export class HUD {
       return { t, coin, cost };
     };
     const small = (x, icon, color, fn, name, cost) => {
-      const b = keep(UI.button(scene, x, 897, 48, 48, '', { color, icon, round: true, onClick: fn }).setDepth(depth));
-      keep(UI.text(scene, x, 931, name, 11, { color: '#bcd0ff', thick: 2 }).setDepth(depth));
-      if (cost != null) return { b, t: tag(x, 948, cost) };
+      const b = keep(UI.button(scene, x, 897 + DY, 48, 48, '', { color, icon, round: true, onClick: fn }).setDepth(depth));
+      keep(UI.text(scene, x, 931 + DY, name, 11, { color: '#bcd0ff', thick: 2 }).setDepth(depth));
+      if (cost != null) return { b, t: tag(x, 948 + DY, cost) };
       return { b };
     };
     const booster = (x, icon, color, fn, name, cost) => {
-      const b = keep(UI.button(scene, x, 896, 96, 56, '', { color, icon, onClick: fn }).setDepth(depth));
-      keep(UI.text(scene, x, 931, name, 10, { thick: 3 }).setDepth(depth + 1));
-      b.tag = tag(x, 949, cost);
+      const b = keep(UI.button(scene, x, 896 + DY, 96, 56, '', { color, icon, onClick: fn }).setDepth(depth));
+      keep(UI.text(scene, x, 931 + DY, name, 10, { thick: 3 }).setDepth(depth + 1));
+      b.tag = tag(x, 949 + DY, cost);
       return b;
     };
     this.vip = booster(108, 'lock', 0xffb62e, handlers.onVip, 'VIP', BOOST_COST.vip);
