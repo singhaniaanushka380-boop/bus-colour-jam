@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { Anim } from './Anim.js';
 import {
-  buildVehicle, buildGarage, pawnGeometries, MYSTERY_HEX, disposeTree, lambert, sharedGeo,
+  buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
 import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
@@ -21,11 +21,14 @@ const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
 const NOSE_Z = -3.1; // north end of the bays
-const BAY_LEN = 3.7;
-const ROAD_Z = 1.7; // road in front of the bays
+const BAY_LEN = 3.2;
+const TILT = (18 * PI) / 180; // every bay leans 18 degrees (top end to the left)
+const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
+const AXZ = -Math.cos(TILT);
+const ROAD_Z = 1.2; // road in front of the bays
 const DEP_Z = -3.75; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
-const QW = 5; // passengers side by side in the crowd lane
+const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
 const LAT = 0.8; // sideways spacing
 const ALONG = 0.8; // spacing along the lane
 const PS = 1.2; // passenger scale (small, like the reference)
@@ -43,12 +46,6 @@ const THEMES = [
 
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const heading = (dx, dz) => Math.atan2(-dz, dx);
-const lerpHex = (a, b, t) => {
-  const ar = (a >> 16) & 255; const ag = (a >> 8) & 255; const ab = a & 255;
-  const br = (b >> 16) & 255; const bg = (b >> 8) & 255; const bb = b & 255;
-  return (Math.round(ar + (br - ar) * t) << 16) | (Math.round(ag + (bg - ag) * t) << 8) | Math.round(ab + (bb - ab) * t);
-};
-
 function smoothPath(pts, radius = 0.6, steps = 7) {
   if (pts.length < 3) return pts.map((p) => p.clone());
   const out = [pts[0].clone()];
@@ -79,32 +76,33 @@ function bayTexture(key) {
   const vip = key === 'vip';
   if (bayTex[key]) return bayTex[key];
   const c = document.createElement('canvas');
-  c.width = 96; c.height = 352;
+  c.width = 128; c.height = 410;
   const g = c.getContext('2d');
   g.strokeStyle = '#ffffff';
-  g.lineWidth = 7;
+  g.lineWidth = 9;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
   g.beginPath();
-  const x = 5; const y = 5; const w = 86; const h = 342; const r = 24;
-  g.moveTo(x + r, y); g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
-  g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r);
-  g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
-  g.closePath();
+  // rounded outline, OPEN at the bottom (the vehicle drives in from the road)
+  const x = 7; const y = 7; const w = 114; const h = 396; const r = 30;
+  g.moveTo(x, y + h); g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y);
+  g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h);
   g.stroke();
   if (vip) {
     g.save();
-    g.translate(48, 176);
+    g.translate(64, 205);
     g.rotate(-Math.PI / 2);
     g.fillStyle = '#ffffff';
-    g.font = 'bold 52px Arial, sans-serif';
+    g.font = 'bold 66px Arial, sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText('VIP', 0, 0);
     g.restore();
   }
   if (key === 'plus') {
-    g.lineWidth = 9;
-    g.beginPath(); g.moveTo(48, 150); g.lineTo(48, 202); g.moveTo(22, 176); g.lineTo(74, 176); g.stroke();
+    g.lineWidth = 12;
+    g.beginPath(); g.moveTo(64, 170); g.lineTo(64, 240); g.moveTo(29, 205); g.lineTo(99, 205); g.stroke();
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -143,6 +141,7 @@ export class TerminalStage {
     this.qNext = 0;
     this.hitList = [];
     this.hint = null;
+    this.rect = { left: 0, top: 0, width: GAME_W, height: GAME_H, ww: GAME_W, wh: GAME_H };
     this.colorCache = new Map();
     try {
       this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -169,7 +168,7 @@ export class TerminalStage {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xbfe6ff);
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, GAME_W / GAME_H, 0.5, 200);
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, GAME_W / GAME_H, 0.5, 300);
     this.raycaster = new THREE.Raycaster();
     this._d = new THREE.Object3D();
     this._mG = new THREE.Matrix4();
@@ -195,14 +194,19 @@ export class TerminalStage {
     if (!this.ok) return;
     const r = this.game.canvas.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;
+    // the 3D world fills the WHOLE window (no empty bars above/below the 540x960 UI area); the camera frames the UI area
     const el = this.renderer.domElement;
-    el.style.left = `${r.left}px`;
-    el.style.top = `${r.top}px`;
-    el.style.width = `${r.width}px`;
-    el.style.height = `${r.height}px`;
-    this.renderer.setSize(r.width, r.height, false);
-    const aspect = r.width / r.height;
-    if (Math.abs(aspect - this.camera.aspect) > 1e-4) {
+    const ww = window.innerWidth; const wh = window.innerHeight;
+    el.style.position = 'fixed';
+    el.style.left = '0px';
+    el.style.top = '0px';
+    el.style.width = `${ww}px`;
+    el.style.height = `${wh}px`;
+    this.renderer.setSize(ww, wh, false);
+    this.rect = { left: r.left, top: r.top, width: r.width, height: r.height, ww, wh };
+    const aspect = ww / wh;
+    if (Math.abs(aspect - this.camera.aspect) > 1e-4 || this._rectKey !== `${r.left}|${r.top}|${r.width}|${r.height}`) {
+      this._rectKey = `${r.left}|${r.top}|${r.width}|${r.height}`;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
       if (this.level) this._fitCamera();
@@ -222,11 +226,20 @@ export class TerminalStage {
     this.visible = false;
   }
 
+  /** CAMERA.usable (given for the UI area) converted to NDC of the full-window canvas. */
+  _usableNdc() {
+    const k = CAMERA.usable;
+    const R = this.rect || { left: 0, top: 0, width: 1, height: 1, ww: 1, wh: 1 };
+    const toY = (yd) => 1 - 2 * ((R.top + (1 - (yd * 0.5 + 0.5)) * R.height) / R.wh);
+    const toX = (xd) => 2 * ((R.left + (xd * 0.5 + 0.5) * R.width) / R.ww) - 1;
+    return { top: toY(k.top), bottom: toY(k.bottom), side: Math.max(Math.abs(toX(k.side)), Math.abs(toX(-k.side))) };
+  }
+
   /** Aims the camera so the whole terminal fits inside the area not covered by the HUD. */
   _fitCamera() {
     const { Rr, zMax, zMin } = this.L;
     const cam = this.camera;
-    const u = CAMERA.usable;
+    const u = this._usableNdc();
     const p = (CAMERA.pitchDeg * PI) / 180;
     const up = v3(0, Math.cos(p), -Math.sin(p));
     const corners = [];
@@ -272,7 +285,8 @@ export class TerminalStage {
   /** World point -> design-space (540x960) coordinates for Phaser labels. */
   project(x, y, z) {
     const q = v3(x, y, z).project(this.camera);
-    return { x: (q.x * 0.5 + 0.5) * GAME_W, y: (1 - (q.y * 0.5 + 0.5)) * GAME_H };
+    const R = this.rect;
+    return { x: (((q.x * 0.5 + 0.5) * R.ww - R.left) / R.width) * GAME_W, y: (((1 - (q.y * 0.5 + 0.5)) * R.wh - R.top) / R.height) * GAME_H };
   }
 
   _buildLights() {
@@ -326,7 +340,7 @@ export class TerminalStage {
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // two thick crowd lanes (5 abreast) come down from the top of the screen on both sides, curve round the island
     // and meet at the exit gap in the bottom centre - passengers stand in colour blocks across the lane
-    const sx = (Rr - 2.25) / 0.78; // lane centre-lines are given as fractions of the width
+    const sx = (Rr - 1.85) / 0.78; // lane centre-lines are given as fractions of the width
     const baseLane = [[-0.06, -2.35], [-0.36, -2.4], [-0.62, -3.5], [-0.78, -6], [-0.76, -9], [-0.64, -12.5], [-0.55, -17]];
     const lanes = [1, -1].map((sgn) => {
       const raw = baseLane.map(([x, z]) => v3(sgn * x * sx, 0, Q_BOT + z));
@@ -402,6 +416,7 @@ export class TerminalStage {
       const mat = new THREE.MeshBasicMaterial({ map: bayTexture('bay'), transparent: true, color: COLORS_UI.free });
       const m = new THREE.Mesh(sharedGeo('bayplane', () => new THREE.PlaneGeometry(1.0, BAY_LEN).rotateX(-PI / 2)), mat);
       m.position.set(L.bayX[i], 0.03, NOSE_Z + BAY_LEN / 2);
+      m.rotation.y = TILT;
       lg.add(m);
       this.bayFrames.push(mat);
       this.bayMeshes.push(m);
@@ -424,7 +439,7 @@ export class TerminalStage {
 
     // vehicles
     level.buses.forEach((b, i) => {
-      const obj = buildVehicle(b.color, b.len, b.mystery);
+      const obj = buildVehicle(b.color, b.cap, b.mystery);
       obj.index = i;
       obj.hit.userData.index = i;
       lg.add(obj.group);
@@ -435,7 +450,7 @@ export class TerminalStage {
     const cap = L.visLane * 2 + POOL_EXTRA;
     const g = pawnGeometries();
     const mk = (geom, shadow) => {
-      const m = new THREE.InstancedMesh(geom, new THREE.MeshLambertMaterial({ color: 0xffffff }), cap);
+      const m = new THREE.InstancedMesh(geom, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.0 }), cap); // glossy pawns
       m.castShadow = shadow;
       m.frustumCulled = false;
       lg.add(m);
@@ -473,6 +488,15 @@ export class TerminalStage {
         this._box(lg, 0.8, 0.07, 0.26, 0x9b6a3c, x - sgn * 1.4, 0.3, Q_BOT - 0.9, { shadow: true });
         this._box(lg, 0.8, 0.24, 0.05, 0x9b6a3c, x - sgn * 1.4, 0.46, Q_BOT - 1.05);
       }
+      // a round tree behind each lane
+      const trunk = new THREE.Mesh(sharedGeo('trunk', () => new THREE.CylinderGeometry(0.12, 0.16, 0.7, 8)), lambert(0x8a5a32));
+      trunk.position.set(sgn * (Rr + 0.6), 0.35, Q_BOT - 2.6);
+      trunk.castShadow = true;
+      lg.add(trunk);
+      const crown = new THREE.Mesh(sharedGeo('crown', () => new THREE.SphereGeometry(0.62, 14, 10)), lambert(th.bush));
+      crown.position.set(sgn * (Rr + 0.6), 1.05, Q_BOT - 2.6);
+      crown.castShadow = true;
+      lg.add(crown);
       // island between the lanes
       bush(sgn * 0.9, Q_BOT - 4.2, 0.8, sgn > 0);
     }
@@ -566,8 +590,9 @@ export class TerminalStage {
   lotToWorld(lx, lz) {
     return { x: lx, z: this.L.lotCZ + lz };
   }
-  parkScale(len) { return Math.min(1, 3.3 / len); }
-  parkZ(len) { return NOSE_Z + 0.2 + (len * this.parkScale(len)) / 2; }
+  parkScale(len) { return Math.min(1, (BAY_LEN - 0.25) / len); }
+  /** Distance from the bay's centre back along its axis to a parked vehicle's centre (negative = towards the nose). */
+  _parkOff(len) { return BAY_LEN / 2 - 0.2 - (len * this.parkScale(len)) / 2; }
   busLotPose(i) {
     const b = this.level.buses[i];
     const cx = b.x - (b.dx * (b.len - 1)) / 2 - (this.L.w - 1) / 2;
@@ -578,7 +603,19 @@ export class TerminalStage {
     return { x: p.x, z: p.z, rot: heading(wdx, wdz), wdx, wdz, lx: cx, lz: cy };
   }
   busCenter(i) { return this.buses[i].obj.group.position; }
-  bayWorld(bay, len) { return v3(this.L.bayX[bay], 0, this.parkZ(len)); }
+  bayWorld(bay, len) {
+    const o = this._parkOff(len);
+    return v3(this.L.bayX[bay] + AXX * o, 0, NOSE_Z + BAY_LEN / 2 + AXZ * o);
+  }
+  /** World point just below the bay's open end (where the remaining-seats badge sits). */
+  bayBadge(bay) {
+    const o = BAY_LEN / 2 + 0.5;
+    return v3(this.L.bayX[bay] - AXX * o, 0.05, NOSE_Z + BAY_LEN / 2 - AXZ * o);
+  }
+  /** Centre of the bay's nose end (where passengers step in). */
+  bayNose(bay) {
+    return v3(this.L.bayX[bay] + AXX * (BAY_LEN / 2 - 0.2), 0, NOSE_Z + BAY_LEN / 2 + AXZ * (BAY_LEN / 2 - 0.2));
+  }
 
   /** Look of one bay: locked VIP = gold, locked "+" slot = green plus, open = white outline, taken = amber. */
   _bayLook(k, state) {
@@ -610,11 +647,16 @@ export class TerminalStage {
   /** Which bay is under this screen point (design coordinates)? -1 if none. */
   pickBay(x, y) {
     if (!this.ok) return -1;
+    const px = -AXZ; const pz = AXX; // sideways unit vector of a bay
     for (let k = 0; k < TOTAL_BAYS; k++) {
-      const bx = this.L.bayX[k];
-      const a = this.project(bx - 0.55, 0, NOSE_Z);
-      const b = this.project(bx + 0.55, 0, NOSE_Z + BAY_LEN);
-      if (x >= Math.min(a.x, b.x) - 4 && x <= Math.max(a.x, b.x) + 4 && y >= Math.min(a.y, b.y) - 4 && y <= Math.max(a.y, b.y) + 4) return k;
+      const cx = this.L.bayX[k]; const cz = NOSE_Z + BAY_LEN / 2;
+      const quad = [[-0.55, -BAY_LEN / 2], [0.55, -BAY_LEN / 2], [0.55, BAY_LEN / 2], [-0.55, BAY_LEN / 2]].map(([sx, sa]) => this.project(cx + px * sx + AXX * -sa, 0, cz + pz * sx + AXZ * -sa));
+      let inside = false;
+      for (let i = 0, j = 3; i < 4; j = i++) {
+        const a = quad[i]; const b = quad[j];
+        if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      }
+      if (inside) return k;
     }
     return -1;
   }
@@ -639,7 +681,7 @@ export class TerminalStage {
       if (bay >= 0) {
         const p = this.bayWorld(bay, b.len);
         g.position.set(p.x, 0, p.z);
-        g.rotation.y = PI / 2;
+        g.rotation.y = PI / 2 + TILT;
         g.scale.setScalar(this.parkScale(b.len));
         g.userData.ps = this.parkScale(b.len);
         e.where = 'bay'; e.bay = bay;
@@ -705,7 +747,8 @@ export class TerminalStage {
   // ------------------------------------------------------------------ interaction
   pick(x, y) {
     if (!this.ok || !this.hitList.length) return -1;
-    this.raycaster.setFromCamera({ x: (x / GAME_W) * 2 - 1, y: -((y / GAME_H) * 2 - 1) }, this.camera);
+    const R = this.rect;
+    this.raycaster.setFromCamera({ x: ((R.left + (x / GAME_W) * R.width) / R.ww) * 2 - 1, y: -(((R.top + (y / GAME_H) * R.height) / R.wh) * 2 - 1) }, this.camera);
     this.lg.updateMatrixWorld(true);
     const hits = this.raycaster.intersectObjects(this.hitList, false);
     return hits.length ? hits[0].object.userData.index : -1;
@@ -738,7 +781,7 @@ export class TerminalStage {
   }
 
   _routeToBay(i, bay) {
-    const { Rr, w, h, bayX } = this.L;
+    const { Rr, w, h } = this.L;
     const b = this.level.buses[i];
     const pose = this.busLotPose(i);
     const g = this.buses[i].obj.group.position;
@@ -747,7 +790,6 @@ export class TerminalStage {
     const tz = b.dy > 0 ? h / 2 + 1.3 - pose.lz : b.dy < 0 ? pose.lz + h / 2 + 1.3 : Infinity;
     const t = Math.min(tx, tz);
     const E = this.lotToWorld(pose.lx + b.dx * t, pose.lz + b.dy * t);
-    const bx = bayX[bay];
     const pts = [v3(g.x, 0, g.z)];
     if (b.dy < 0) {
       pts.push(v3(E.x, 0, ROAD_Z)); // straight north onto the road in front of the bays
@@ -756,7 +798,9 @@ export class TerminalStage {
       const rx = side * Math.max(Rr, Math.abs(E.x));
       pts.push(v3(E.x, 0, E.z), v3(rx, 0, E.z), v3(rx, 0, ROAD_Z));
     }
-    pts.push(v3(bx, 0, ROAD_Z), v3(bx, 0, this.parkZ(b.len)));
+    const park = this.bayWorld(bay, b.len);
+    const kk = (ROAD_Z - park.z) / Math.cos(TILT); // back along the bay axis down to the road
+    pts.push(v3(park.x + Math.sin(TILT) * kk, 0, ROAD_Z), park);
     return smoothPath(pts);
   }
 
@@ -771,16 +815,16 @@ export class TerminalStage {
     const pts = this._routeToBay(i, bay);
     const ps = this.parkScale(this.level.buses[i].len);
     const ok = await this._follow(e.obj.group, pts, 8, 'sine', ps);
-    if (ok) { e.obj.group.rotation.y = PI / 2; e.obj.group.userData.ps = ps; }
+    if (ok) { e.obj.group.rotation.y = PI / 2 + TILT; e.obj.group.userData.ps = ps; }
     return ok;
   }
 
   async departBus(i, bay) {
     const e = this.buses[i];
     const { Rr } = this.L;
-    const bx = this.L.bayX[bay];
     const start = e.obj.group.position;
-    const pts = smoothPath([v3(start.x, 0, start.z), v3(bx, 0, DEP_Z), v3(Rr + 5, 0, DEP_Z)], 0.8);
+    const kk = (start.z - DEP_Z) / Math.cos(TILT); // straight out of the nose along the bay axis
+    const pts = smoothPath([v3(start.x, 0, start.z), v3(start.x + AXX * kk, 0, DEP_Z), v3(Rr + 5, 0, DEP_Z)], 0.8);
     this.bayFrames[bay].color.setHex(COLORS_UI.free);
     e.where = 'gone';
     const ok = await this._follow(e.obj.group, pts, 9, 'in');
@@ -806,7 +850,7 @@ export class TerminalStage {
   }
 
   /** The front passenger runs to the vehicle's door, jumps in; resolves true when inside. */
-  boardOne(busIdx, bay) {
+  boardOne(busIdx, bay, seat = 0) {
     const idx = this.qNext++;
     const rec = this.qrec.get(idx);
     this.qrec.delete(idx);
@@ -815,10 +859,11 @@ export class TerminalStage {
     this.qrec.forEach((r) => { if (r.lane === lane) r.target = this.rankOf[r.idx] - this.laneHead[lane]; });
     this._topUp(lane, true);
     const e = this.buses[busIdx];
-    const bx = this.L.bayX[bay];
     if (!rec) { this._squash(e.obj.group); return Promise.resolve(true); }
     const from = this.slotXZ(lane, rec.d);
-    const door = v3(bx + (Math.random() - 0.5) * 0.3, PAX_Y, NOSE_Z - 0.3);
+    const nose = this.bayNose(bay);
+    const side = ((seat % 4) - 1.5) * 0.2; // a row of four steps in side by side
+    const door = v3(nose.x + AXX * 0.45 - AXZ * side, PAX_Y, nose.z + AXZ * 0.45 + AXX * side);
     // run out through the exit gap, then straight to the vehicle's door
     const pts = [v3(from.x, 0, from.z), v3(0, 0, Q_BOT + 0.1), v3(door.x, 0, door.z)];
     const l1 = pts[0].distanceTo(pts[1]);
@@ -839,7 +884,7 @@ export class TerminalStage {
           this._pose(rec.slot, a.x + (b.x - a.x) * u, PAX_Y + Math.abs(Math.sin(phase)) * 0.08, a.z + (b.z - a.z) * u, heading(b.x - a.x, b.z - a.z), phase, 1.4, 1);
         } else {
           const u = (t - run) / hop;
-          this._pose(rec.slot, door.x, PAX_Y + Math.sin(u * PI) * 0.55 + u * 0.3, door.z + (NOSE_Z + 0.25 - door.z) * u, heading(0, -1), 0, 0, 1 - u * 0.85);
+          this._pose(rec.slot, door.x + (nose.x - AXX * 0.1 - door.x) * u, PAX_Y + Math.sin(u * PI) * 0.55 + u * 0.3, door.z + (nose.z - AXZ * 0.1 - door.z) * u, heading(AXX, AXZ), 0, 0, 1 - u * 0.85);
         }
       },
     }).then((ok) => {
@@ -892,13 +937,11 @@ export class TerminalStage {
     if (o.revealed) return true;
     o.revealed = true;
     o.decal.visible = false;
-    const from = MYSTERY_HEX;
-    const to = COLORS[o.color].main;
     const g = o.group;
     return this.anim.tween({
       dur: 380, ease: 'out',
-      update: (t) => { o.paint.color.setHex(lerpHex(from, to, t)); const k = (g.userData.ps || 1) * (1 + Math.sin(t * PI) * 0.1); g.scale.set(k, k, k); },
-    }).then(() => { g.scale.setScalar(g.userData.ps || 1); o.paint.color.setHex(to); return true; });
+      update: (t) => { o.blendTo(o.color, t); const k = (g.userData.ps || 1) * (1 + Math.sin(t * PI) * 0.1); g.scale.set(k, k, k); },
+    }).then(() => { g.scale.setScalar(g.userData.ps || 1); o.setLook(o.color); return true; });
   }
 
   /** Shuffle Vehicle Colors: every changed vehicle blends to its new colour. */
@@ -907,15 +950,13 @@ export class TerminalStage {
     this.buses.forEach((e, i) => {
       if (e.where === 'gone' || e.obj.color === col[i]) return;
       const o = e.obj;
-      const from = o.revealed ? COLORS[o.color].main : MYSTERY_HEX;
       o.color = col[i];
       if (!o.revealed) return;
-      const to = COLORS[col[i]].main;
       const g = o.group;
       jobs.push(this.anim.tween({
         dur: 520, ease: 'out',
-        update: (t) => { o.paint.color.setHex(lerpHex(from, to, t)); const k = (g.userData.ps || 1) * (1 + Math.sin(t * PI) * 0.12); g.scale.set(k, k, k); },
-      }).then(() => { g.scale.setScalar(g.userData.ps || 1); o.paint.color.setHex(to); }));
+        update: (t) => { o.blendTo(col[i], t); const k = (g.userData.ps || 1) * (1 + Math.sin(t * PI) * 0.12); g.scale.set(k, k, k); },
+      }).then(() => { g.scale.setScalar(g.userData.ps || 1); o.setLook(col[i]); }));
     });
     return Promise.all(jobs);
   }

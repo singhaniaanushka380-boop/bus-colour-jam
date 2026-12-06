@@ -10,8 +10,8 @@
 //   plan:     'a03...'                     one proven winning tap order (vehicle indices, base 36)
 //
 // Capacity class -> seats (cells the vehicle covers):
-//   1 = Small car 4 (2)   2 = Small car 8 (2)   3 = Minivan 12 (3)   4 = Minivan 16 (3)
-//   5 = Coach 24 (4)      6 = Coach 32 (5)      7 = Coach 40 (6)
+//   Used by the game: 3 = Beetle 12 (2 cells)   4 = Sedan 16 (2)   5 = Van 24 (2)   6 = Long van 32 (3)   7 = Bus 40 (3)
+//   (classes 1 and 2, 4 and 8 seats, are still understood by the parser but no level uses them any more)
 // Facing: N E S W = 0/90/180/270 degrees, and the four 45-degree diagonals
 //   A = north-east, B = south-east, C = south-west, D = north-west   (a diagonal vehicle also needs the two
 //   corner cells next to every step of its road to be free).
@@ -25,8 +25,8 @@ export const CODE_BY_COLOR = Object.fromEntries(Object.entries(COLOR_BY_CODE).ma
 export const DIRS = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0], A: [1, -1], B: [1, 1], C: [-1, 1], D: [-1, -1] };
 export const DIAGONALS = ['A', 'B', 'C', 'D'];
 export const SEATS_BY_CAP = { 1: 4, 2: 8, 3: 12, 4: 16, 5: 24, 6: 32, 7: 40 };
-export const CELLS_BY_CAP = { 1: 2, 2: 2, 3: 3, 4: 3, 5: 4, 6: 5, 7: 6 };
-export const VEHICLE_NAMES = { 4: 'Small Car', 8: 'Small Car', 12: 'Minivan', 16: 'Minivan', 24: 'Coach', 32: 'Coach', 40: 'Coach' };
+export const CELLS_BY_CAP = { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3 };
+export const VEHICLE_NAMES = { 4: 'Small Car', 8: 'Small Car', 12: 'Beetle', 16: 'Sedan', 24: 'Van', 32: 'Long Van', 40: 'Bus' };
 export const MAX_GRID = 12;
 export const MAX_VEHICLES = 30; // vehicles are tracked in a 31-bit mask
 export const BAYS = 4; // active parking bays; a 5th (VIP) bay can be unlocked
