@@ -216,6 +216,7 @@ export class TerminalStage {
     this._mG = new THREE.Matrix4();
     this._mP = new THREE.Matrix4();
     this._mM = new THREE.Matrix4();
+    this._mQ = new THREE.Matrix4();
     this._vs = new THREE.Vector3();
     this._buildLights();
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-PI / 2), lambert(0x7bd957));
@@ -484,7 +485,7 @@ export class TerminalStage {
       lg.add(m);
       return m;
     };
-    this.parts = { body: mk(g.body, true), head: mk(g.head, true) };
+    this.parts = { body: mk(g.body, true), head: mk(g.head, true), armL: mk(g.arm, false), armR: mk(g.arm, false) };
     this.cap = cap;
     this.free = [];
     this._hideAll();
@@ -563,6 +564,17 @@ export class TerminalStage {
     };
     part(this.parts.body, 0.4);
     part(this.parts.head, 0.84);
+    // arms: hang from the shoulders, splayed outwards a little and swinging while walking (forward = +X, sides = +/-Z)
+    const swing = Math.sin(phase * 2) * 0.7 * amp;
+    const arm = (mesh, side) => {
+      P.makeRotationZ(swing * side); // swing forward / back about the shoulder
+      P.multiply(this._mQ.makeRotationX(-side * 0.8)); // splay outwards
+      P.setPosition(0, 0.58, side * 0.37);
+      M.multiplyMatrices(G, P);
+      mesh.setMatrixAt(slot, M);
+    };
+    arm(this.parts.armL, -1);
+    arm(this.parts.armR, 1);
     this.pawnDirty = true;
   }
 
@@ -570,6 +582,8 @@ export class TerminalStage {
     const c = this._colorOf(colorName);
     this.parts.body.setColorAt(slot, c);
     this.parts.head.setColorAt(slot, c);
+    this.parts.armL.setColorAt(slot, c);
+    this.parts.armR.setColorAt(slot, c);
     Object.values(this.parts).forEach((m) => { if (m.instanceColor) m.instanceColor.needsUpdate = true; });
   }
 

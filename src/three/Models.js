@@ -204,9 +204,10 @@ export function buildGarage() {
 /** Shared geometry for the instanced stickman crowd (pivots at hip / shoulder for limb swing). */
 export function pawnGeometries() {
   return {
-    // chubby gummy people: a fat rounded body with a small head, one colour (like the reference crowd)
+    // chubby gummy people: a fat rounded body, a round head and two stubby arms (pivot at the shoulder), one colour
     body: geo('px-body', () => new THREE.CapsuleGeometry(0.34, 0.12, 5, 14)),
     head: geo('px-head', () => new THREE.SphereGeometry(0.22, 16, 12)),
+    arm: geo('px-arm', () => new THREE.CapsuleGeometry(0.125, 0.2, 4, 10).translate(0, -0.2, 0)),
   };
 }
 export const SKIN_TONES = [0xffd9b8, 0xf1c08f, 0xd9a066, 0xa8734a, 0x7a4d2e];
