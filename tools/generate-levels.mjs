@@ -96,10 +96,13 @@ function chooseColours(s, count, r) {
   return [newest, ...pool.slice(0, idx - 1)];
 }
 
-/** Probability of each capacity class (1..7 = 4,8,12,16,24,32,40 seats), derived from the old length mix. */
+/** Probability of each capacity class (only 3..7 are used = 12,16,24,32,40 seats), derived from the old length mix. */
 function capWeights(q) {
   const P2 = q[0]; const P3 = q[1] - q[0]; const P4 = q[2] - q[1]; const P5 = q[3] - q[2]; const P6 = 1 - q[3];
-  return [0.6 * P2, 0.4 * P2 + 0.5 * P3, 0.5 * P3 + 0.4 * P4, 0.6 * P4, 0.6 * P5, 0.4 * P5 + 0.5 * P6, 0.5 * P6];
+  const w = [0.6 * P2, 0.4 * P2 + 0.5 * P3, 0.5 * P3 + 0.4 * P4, 0.6 * P4, 0.6 * P5, 0.4 * P5 + 0.5 * P6, 0.5 * P6];
+  // The game now only has FIVE vehicle sizes (12, 16, 24, 32, 40 seats = classes 3..7): fold the two smallest classes upwards.
+  w[2] += w[0]; w[3] += w[1]; w[0] = 0; w[1] = 0;
+  return w;
 }
 function pickCap(q, r) {
   const w = capWeights(q);
@@ -227,7 +230,7 @@ const TIPS = {
   2: 'Vehicles cannot drive through other vehicles. Free the way first.',
   3: 'Only the FRONT passenger of the queue can board. Send the colour they are waiting for.',
   4: 'There are only 4 bays! A vehicle keeps its bay until every seat is taken.',
-  5: 'Cars have 4-8 seats, minivans 12-16 and coaches 24-40. Boosters can help when you are stuck.',
+  5: 'Small cars have 12-16 seats, vans 24-32 and the big bus 40. Boosters can help when you are stuck.',
 };
 
 export function generateLevel(id, onProgress) {
