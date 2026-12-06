@@ -32,7 +32,7 @@ const ROAD_Z = -0.7; // road in front of the bays
 const DEP_Z = -4.3; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
-const PS = 0.86; // passenger scale
+const PS = 0.95; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
 const POOL_EXTRA = 12;
 
@@ -425,7 +425,7 @@ export class TerminalStage {
     // white curbs: solid, thick rails (continuous ribbons, not dots): the island, the outer edge of the ring (open at the
     // neck) and the two walls of the neck
     const rails = crowd.rails;
-    const curbMat = lambert(0xf6f8fc);
+    const curbMat = lambert(0xe8edf4);
     curbMat.side = THREE.DoubleSide;
     rails.forEach((r) => {
       const m = new THREE.Mesh(railGeometry(r.pts, r.closed, 0.36, 0.24), curbMat);
