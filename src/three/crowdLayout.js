@@ -4,7 +4,7 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.4, ISL_X: 2.2, ISL_Z: 1.0, RING_DROP: 5.2, ARM_X: 5.0, ARM_Y0: 1.3, ARM_TOP: 8.2, JOIN_A: 126, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.4, ISL_X: 2.2, ISL_Z: 1.0, RING_DROP: 5.2, ARM_X: 5.0, ARM_Y0: 3.7, ARM_TOP: 8.2, JOIN_A: 84, JOIN_PHI: 38, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
@@ -39,10 +39,11 @@ export function buildCrowd(cs, qBot) {
       joinIdx.push(o.length - 1);
       const p0 = o[o.length - 1];
       const pr = o[o.length - 2];
-      const tx = p0[0] - pr[0]; const tz = p0[1] - pr[1]; const tl = Math.hypot(tx, tz) || 1;
       const e = [sgn * (BASE.ARM_X * cs + q), cz - BASE.ARM_Y0 * cs];
       const h = Math.hypot(e[0] - p0[0], e[1] - p0[1]) * 0.5;
-      const c1 = [p0[0] + (tx / tl) * h, p0[1] + (tz / tl) * h];
+      // the strip leaves the ring at an angle (outwards and up), like the arms of the reference, not along the ring
+      const phi = BASE.JOIN_PHI * RAD;
+      const c1 = [p0[0] + sgn * Math.cos(phi) * h, p0[1] - Math.sin(phi) * h];
       const c2 = [e[0], e[1] + h * 0.9];
       o.push(...bez(p0, c1, c2, e, 18));
       const top = cz - BASE.ARM_TOP * cs;
