@@ -115,3 +115,76 @@ export function slotOf(crowd, cs, lane, k, QW = 4) {
   const m0 = ln.pts[lo - 1]; const m1 = ln.pts[lo];
   return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, dx: m0[0] - m1[0], dz: m0[1] - m1[1] };
 }
+
+const smooth = (u) => (u >= 1 ? 1 : u <= 0 ? 0 : u * u * (3 - 2 * u));
+
+/**
+ * The conveyor: ONE closed clockwise loop through the whole crowd area.
+ *   right arm (top -> down) -> ring bottom (right -> left, the gate sits at its middle) -> left arm (up)
+ *   -> hidden tunnel -> band over the ring (left -> right) -> hidden tunnel -> back to the right arm top.
+ * The two tunnels are virtual stretches of the loop where passengers are shrunk to nothing, so the wrap is seamless and the
+ * spacing stays equal all the way round. Returns the loop description used by `loopPose`.
+ */
+export function buildLoop(crowd) {
+  const [lw, rw, band] = crowd.lanes;
+  const { cz, IX, IZ, LW, along } = crowd;
+  const qs = [0, 1, 2, 3].map((k) => ((k + 0.5) / 4) * LW);
+  const tracks = qs.map((q, t) => {
+    const join = [];
+    for (let a = 176; a <= 184; a += 2) join.push([(IX + q) * Math.sin(a * PI / 180), cz - (IZ + q) * Math.cos(a * PI / 180)]);
+    return [...rw.tracks[t].slice().reverse(), ...join, ...lw.tracks[t]];
+  });
+  const gateIdx = rw.tracks[0].length + 2;
+  const pts = tracks[1].map((p, i) => [(p[0] + tracks[2][i][0]) / 2, (p[1] + tracks[2][i][1]) / 2]);
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const lens = (poly) => { const c = [0]; for (let i = 1; i < poly.length; i++) c.push(c[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1])); return c; };
+  const A = { tracks, pts, cum, len: cum[cum.length - 1], tcum: tracks.map(lens) };
+  const B = { tracks: band.tracks, pts: band.pts, cum: band.cum, len: band.len, tcum: band.tracks.map(lens) };
+  const h = 2 * along;
+  const total = A.len + B.len + 2 * h;
+  const rows = Math.floor(total / along);
+  const gateD = cum[gateIdx];
+  // Every track is driven by the centre-line distance D, mapped piece by piece onto its own length (so inner tracks are not
+  // squeezed in the bends: spacing along each track stays uniform).
+  const knots = [0, gateD, A.len, A.len + h, A.len + h + B.len, total];
+  const tKnots = tracks.map((_, t) => {
+    const a = A.tcum[t]; const b = B.tcum[t];
+    return [0, a[gateIdx], a[a.length - 1], a[a.length - 1] + h, a[a.length - 1] + h + b[b.length - 1], 0];
+  });
+  return { A, B, h, ramp: 1.5 * along, total, rows, pitch: total / rows, gateD, knots, tKnots };
+}
+
+const _seg = { x: 0, z: 0 };
+/**
+ * Position of a passenger at loop distance D on (fractional) track `tr` (0..3). Returns {x, z, dx, dz, s} where (dx, dz) is the
+ * direction of travel and s (0..1) is the size factor (0 inside the tunnels, easing in/out at their mouths).
+ */
+export function loopPose(loop, D, tr, out = {}) {
+  const T = loop.total;
+  D = ((D % T) + T) % T;
+  const { A, B, h, ramp } = loop;
+  let seg = A; let d = D; let hidden = false;
+  if (D < A.len) { seg = A; d = D; } else if (D < A.len + h) { seg = A; d = A.len; hidden = true; } else if (D < A.len + h + B.len) { seg = B; d = D - A.len - h; } else { seg = B; d = B.len; hidden = true; }
+  const { cum } = seg;
+  let lo = 1; let hi = cum.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
+  const span = cum[lo] - cum[lo - 1] || 1;
+  const f = Math.min(1, Math.max(0, (d - cum[lo - 1]) / span));
+  const ta = Math.min(3, Math.max(0, Math.floor(tr)));
+  const tb = Math.min(3, ta + 1);
+  const ft = Math.min(1, Math.max(0, tr - ta));
+  const pt = (t) => {
+    const a = seg.tracks[t][lo - 1]; const b = seg.tracks[t][lo];
+    _seg.x = a[0] + (b[0] - a[0]) * f; _seg.z = a[1] + (b[1] - a[1]) * f;
+    return _seg;
+  };
+  const x0 = pt(ta).x; const z0 = _seg.z;
+  pt(tb);
+  out.x = x0 + (_seg.x - x0) * ft;
+  out.z = z0 + (_seg.z - z0) * ft;
+  out.dx = seg.pts[lo][0] - seg.pts[lo - 1][0];
+  out.dz = seg.pts[lo][1] - seg.pts[lo - 1][1];
+  out.s = hidden ? 0 : smooth(Math.min(d, seg.len - d) / ramp);
+  return out;
+}

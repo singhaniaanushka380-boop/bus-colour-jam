@@ -7,7 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
-import { buildCrowd, slotOf } from './crowdLayout.js';
+import { buildCrowd, buildLoop, loopPose } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -34,7 +34,12 @@ const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
 const PS = 0.95; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
-const POOL_EXTRA = 12;
+const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
+const IDLE_V = 1.7; // conveyor speed (world units / s) while nobody is boarding
+const BOOST_V = 10; // top conveyor speed while passengers are called to the gate
+const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
+const GATE_W = 2.0; // passengers up to this far past the gate can still be called out of the crowd
+const mod = (a, n) => ((a % n) + n) % n;
 
 
 /** Solid rail (a flat-topped wall) along a polyline on the ground: width `w`, height `h`. Corners are mitred. */
@@ -177,7 +182,12 @@ export class TerminalStage {
     this.level = null;
     this.lg = null;
     this.buses = [];
-    this.qrec = new Map();
+    this.ring = []; // passengers on the conveyor, in queue order (index 0 leads)
+    this.claims = []; // passengers called to the gate: ride the conveyor until they reach it
+    this.flow = null; // loop distance of the leading passenger (advances every frame)
+    this.vFlow = IDLE_V;
+    this.holdUntil = 0;
+    this._pp = { x: 0, z: 0, dx: 1, dz: 0, s: 1 };
     this.q = [];
     this.qNext = 0;
     this.hitList = [];
@@ -380,7 +390,10 @@ export class TerminalStage {
       this.lg = null;
     }
     this.buses = [];
-    this.qrec = new Map();
+    this.claims.forEach((c) => c.res(false));
+    this.claims = [];
+    this.ring = [];
+    this.flow = null;
     this.hitList = [];
     this.garages = [];
   }
@@ -397,11 +410,11 @@ export class TerminalStage {
     const cs = (Rr + 0.4) / 7.0;
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
-    const visOf = lanes.map((ln) => Math.floor((ln.len - 0.6 * cs) / along) * QW);
+    const loop = buildLoop(crowd);
     this.L = {
       w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
-      lanes, visOf, theme,
+      lanes, loop, visCap: loop.rows * QW, theme,
     };
     const L = this.L;
     const lg = new THREE.Group();
@@ -476,7 +489,7 @@ export class TerminalStage {
     });
 
     // instanced stickman crowd: 6 draw calls for the whole queue
-    const cap = L.visOf.reduce((a, b) => a + b, 0) + POOL_EXTRA;
+    const cap = L.visCap + POOL_EXTRA;
     const g = pawnGeometries();
     const mk = (geom, shadow) => {
       const m = new THREE.InstancedMesh(geom, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.0 }), cap); // glossy pawns
@@ -538,7 +551,9 @@ export class TerminalStage {
 
   _hideAll() {
     this.free = [];
-    this.qrec = new Map();
+    this.claims.forEach((c) => c.res(false));
+    this.claims = [];
+    this.ring = [];
     this._mM.makeScale(0.0001, 0.0001, 0.0001);
     this._mM.setPosition(0, -50, 0);
     for (let i = this.cap - 1; i >= 0; i--) {
@@ -595,20 +610,37 @@ export class TerminalStage {
     this.pawnDirty = true;
   }
 
-  /** World position of slot k (0 = front) of a lane: rows of four, one passenger per track, snake order so neighbours stay adjacent. */
-  _slot(lane, k) {
-    const r = slotOf(this.L.crowd, this.L.cs, lane, k, QW);
-    return { x: r.x, z: r.z, yaw: heading(r.dx, r.dz) };
+  /**
+   * Pose of the passenger at (fractional) queue rank `d` on the conveyor. Rank k sits in row floor(k/4), one passenger per track
+   * (snake order); rows are `pitch` apart along the loop, so spacing is the same everywhere. Writes into this._pp.
+   */
+  _rankPose(d) {
+    const { loop } = this.L;
+    const i0 = Math.floor(d);
+    const f = d - i0;
+    const rowOf = (k) => Math.floor(k / QW);
+    const trOf = (k) => { const c = k - rowOf(k) * QW; return rowOf(k) % 2 ? QW - 1 - c : c; };
+    const row = rowOf(i0) + (rowOf(i0 + 1) - rowOf(i0)) * f;
+    const tr = trOf(i0) + (trOf(i0 + 1) - trOf(i0)) * f;
+    const D = this.flow - row * loop.pitch;
+    this._pp.D = D;
+    return loopPose(loop, D, tr, this._pp);
   }
 
-  slotXZ(lane, k) {
-    const kk = Math.max(0, k);
-    const i0 = Math.floor(kk);
-    const f = kk - i0;
-    const a = this._slot(lane, i0);
-    if (f < 1e-3) return a;
-    const b = this._slot(lane, i0 + 1);
-    return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw };
+  /** Signed distance to the gate along the loop (positive = still to ride, negative = already past it). */
+  _gateSigned(d) {
+    const { loop } = this.L;
+    const i0 = Math.floor(d);
+    const f = d - i0;
+    const rowOf = (k) => Math.floor(k / QW);
+    const row = rowOf(i0) + (rowOf(i0 + 1) - rowOf(i0)) * f;
+    return mod(loop.gateD - (this.flow - row * loop.pitch) + loop.total / 2, loop.total) - loop.total / 2;
+  }
+
+  /** Ride distance until the passenger can leave at the gate: <= 0 means it may leave now (at the gate or just past it). */
+  _toGate(d) {
+    const sg = this._gateSigned(d);
+    return sg >= -GATE_W ? sg : sg + this.L.loop.total;
   }
 
   // ------------------------------------------------------------------ positions
@@ -726,45 +758,34 @@ export class TerminalStage {
     this.resetQueue(state.queue, state.qp);
   }
 
-  /** (Re)builds the visible crowd from `queue` starting at passenger `qp`. Colour runs alternate between the two lanes. */
+  /** (Re)builds the visible crowd from `queue` starting at passenger `qp`: a full conveyor, the head just before the gate. */
   resetQueue(queue, qp, pop = false) {
     this._hideAll();
     this.q = queue;
     this.qNext = qp;
-    const n = queue.length;
-    this.laneOf = new Int8Array(n);
-    this.rankOf = new Int32Array(n);
-    this.laneList = this.L.lanes.map(() => []);
-    let lane = 0;
-    for (let i = 0; i < n; i++) {
-      if (i > 0 && queue[i] !== queue[i - 1]) lane = (lane + 1) % this.L.lanes.length; // colour blocks take turns on the lanes
-      this.laneOf[i] = lane;
-      this.rankOf[i] = this.laneList[lane].length;
-      this.laneList[lane].push(i);
-    }
-    this.laneHead = this.L.lanes.map(() => 0);
-    for (let i = 0; i < qp; i++) this.laneHead[this.laneOf[i]]++;
-    this.laneNext = [...this.laneHead];
-    this.L.lanes.forEach((_, i) => this._topUp(i, pop));
+    this.spawnIdx = qp;
+    if (this.flow == null) this.flow = mod(this.L.loop.gateD - 3, this.L.loop.total);
+    this.vFlow = IDLE_V;
+    this._topUp(pop);
   }
 
-  _topUp(lane, pop) {
-    const list = this.laneList[lane];
-    while (this.laneNext[lane] < list.length && this.laneNext[lane] - this.laneHead[lane] < this.L.visOf[lane]) {
-      this._spawn(list[this.laneNext[lane]], pop);
-      this.laneNext[lane]++;
+  /** Brings passengers from the (hidden) waiting pool onto the conveyor while there is room; keeps rank targets in order. */
+  _topUp(pop) {
+    while (this.ring.length < this.L.visCap && this.spawnIdx < this.q.length) {
+      const rec = this._spawn(this.spawnIdx, pop, this.ring.length);
+      if (!rec) break;
+      this.spawnIdx++;
+      this.ring.push(rec);
     }
+    this.ring.forEach((r, i) => { r.target = i; });
   }
 
-  _spawn(idx, pop) {
-    if (idx >= this.q.length || this.qrec.has(idx)) return null;
+  _spawn(idx, pop, rank) {
     const slot = this.free.pop();
     if (slot === undefined) return null;
-    const lane = this.laneOf[idx];
-    const rel = this.rankOf[idx] - this.laneHead[lane];
-    const rec = { idx, slot, lane, d: rel, target: rel, seed: idx * 7, s: pop ? 0.01 : 1, born: pop ? this.t : -9, phase: idx };
-    this._paint(slot, this.q[idx]);
-    this.qrec.set(idx, rec);
+    const color = this.q[idx];
+    const rec = { idx, slot, color, d: rank, target: rank, claimed: false, seed: idx * 7, s: pop ? 0.01 : 1, born: pop ? this.t : -9, phase: idx };
+    this._paint(slot, color);
     return rec;
   }
 
@@ -873,32 +894,49 @@ export class TerminalStage {
     return ok;
   }
 
-  /** The front passenger runs to the vehicle's door, jumps in; resolves true when inside. */
+  /**
+   * Calls one passenger of the front colour run to a vehicle. It stays on the conveyor, which speeds up until the passenger
+   * reaches the gate; then it runs out and jumps in. Resolves true once it is inside.
+   */
   boardOne(busIdx, bay, seat = 0) {
-    const idx = this.qNext++;
-    const rec = this.qrec.get(idx);
-    this.qrec.delete(idx);
-    const lane = this.laneOf[idx];
-    this.laneHead[lane]++;
-    this.qrec.forEach((r) => { if (r.lane === lane) r.target = this.rankOf[r.idx] - this.laneHead[lane]; });
-    this._topUp(lane, true);
+    const color = this.q[this.qNext++];
+    // front colour run = the leading unclaimed passengers of that colour: they are interchangeable, take the one nearest the gate
+    let best = null;
+    let bestKey = Infinity;
+    for (const r of this.ring) {
+      if (r.claimed) continue;
+      if (r.color !== color) break;
+      const tg = this._toGate(r.d);
+      const key = (tg <= 0 ? -tg * 0.5 : tg) - Math.round(r.d % QW) * 1e-3; // nearest to the gate, outer track first
+      if (key < bestKey) { bestKey = key; best = r; }
+    }
+    if (!best) { this._squash(this.buses[busIdx].obj.group); return Promise.resolve(true); }
+    best.claimed = true;
+    return new Promise((res) => { this.claims.push({ rec: best, busIdx, bay, seat, res }); });
+  }
+
+  /** A called passenger has reached the gate: leave the conveyor, run out through the exit gap and straight to the vehicle's door. */
+  _startRun(c) {
+    const { rec, busIdx, bay, seat } = c;
+    const i = this.ring.indexOf(rec);
+    if (i >= 0) this.ring.splice(i, 1);
+    const p = this._rankPose(rec.d);
+    const from = { x: p.x, z: p.z };
+    this._topUp(true);
     const e = this.buses[busIdx];
-    if (!rec) { this._squash(e.obj.group); return Promise.resolve(true); }
-    const from = this.slotXZ(lane, rec.d);
     const nose = this.bayNose(bay);
     const side = ((seat % 4) - 1.5) * 0.2; // a row of four steps in side by side
     const door = v3(nose.x + AXX * 0.45 - AXZ * side, PAX_Y, nose.z + AXZ * 0.45 + AXX * side);
-    // run out through the exit gap, then straight to the vehicle's door
     const pts = [v3(from.x, 0, from.z), v3(0, 0, Q_BOT + 0.1), v3(door.x, 0, door.z)];
     const l1 = pts[0].distanceTo(pts[1]);
     const l2 = pts[1].distanceTo(pts[2]);
     const run = ((l1 + l2) / 7) * 1000;
     const hop = 220;
     let phase = rec.phase;
-    return this.anim.tween({
+    this.anim.tween({
       dur: run + hop, ease: 'linear',
-      update: (p) => {
-        const t = p * (run + hop);
+      update: (pr) => {
+        const t = pr * (run + hop);
         if (t < run) {
           const sd = (t / run) * (l1 + l2);
           const a = sd < l1 ? pts[0] : pts[1];
@@ -914,7 +952,7 @@ export class TerminalStage {
     }).then((ok) => {
       this._release(rec.slot);
       if (ok) this._squash(e.obj.group); // little bounce runs on its own: the vehicle may leave the same instant
-      return !!ok;
+      c.res(!!ok);
     });
   }
 
@@ -1018,18 +1056,35 @@ export class TerminalStage {
       this.hint.arrow.rotation.y = this.t * 2;
       e.obj.glow(0xffd31a, 0.28 + 0.22 * Math.sin(this.t * 6));
     }
-    // the queue: shuffle forward, idle bob, the front passenger hops
+    // the conveyor: everybody rides clockwise round the loop; it speeds up while passengers are called to the gate
+    const loop = this.L.loop;
+    let want = IDLE_V;
+    if (this.claims.length) {
+      // ease in towards the gate, then creep while the rest of the colour run is called out
+      const near = Math.min(...this.claims.map((c) => this._toGate(c.rec.d)));
+      want = Math.min(BOOST_V, Math.max(CRAWL_V, near * 5));
+      this.holdUntil = this.t + 0.55;
+    } else if (this.t < this.holdUntil) want = CRAWL_V;
+    this.vFlow += (want - this.vFlow) * Math.min(1, dt * (want > this.vFlow ? 6 : 9));
+    const adv = this.vFlow * dt;
+    if (this.claims.length) {
+      const arrived = this.claims.filter((c) => this._toGate(c.rec.d) <= adv + 1e-4);
+      if (arrived.length) {
+        this.claims = this.claims.filter((c) => !arrived.includes(c));
+        this.flow = mod(this.flow + adv, loop.total);
+        arrived.forEach((c) => this._startRun(c));
+      } else this.flow = mod(this.flow + adv, loop.total);
+    } else this.flow = mod(this.flow + adv, loop.total);
     const k = Math.min(1, dt * 9);
-    this.qrec.forEach((r) => {
-      const moving = Math.abs(r.target - r.d) > 0.02;
+    const walk = 6 + this.vFlow * 1.1;
+    this.ring.forEach((r) => {
       if (r.target !== r.d) r.d += (r.target - r.d) * k;
+      if (Math.abs(r.target - r.d) < 1e-3) r.d = r.target;
       if (r.s < 1) r.s = Math.min(1, (this.t - r.born) / 0.3);
-      const p = this.slotXZ(r.lane, r.d);
-      const front = r.idx === this.qNext;
-      if (moving) r.phase += dt * 16;
-      const bob = front ? Math.abs(Math.sin(this.t * 5)) * 0.09 : Math.abs(Math.sin(this.t * 2.4 + r.seed)) * 0.015;
-      const yaw = front ? heading(0, 1) : p.yaw;
-      this._pose(r.slot, p.x, PAX_Y + bob, p.z, yaw, r.phase, moving ? 1.2 : 0, Math.max(0.01, r.s));
+      r.phase += dt * walk;
+      const p = this._rankPose(r.d);
+      const bob = Math.abs(Math.sin(r.phase)) * 0.035;
+      this._pose(r.slot, p.x, PAX_Y + bob, p.z, heading(p.dx, p.dz), r.phase, 0.7, Math.max(0.0001, p.s * r.s));
     });
     if (this.pawnDirty) {
       Object.values(this.parts).forEach((m) => { m.instanceMatrix.needsUpdate = true; });
