@@ -32,7 +32,7 @@ const ROAD_Z = -0.7; // road in front of the bays
 const DEP_Z = -4.3; // departure lane in front of the queue
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
-const PS = 0.95; // passenger scale (a little bigger than the spacing so the crowd packs tight)
+const PS = 1.15; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
 const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
 const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
@@ -412,7 +412,7 @@ export class TerminalStage {
     const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
-    const cs = (Rr + 0.4) / 7.0;
+    const cs = (Rr + 0.4) / 7.3;
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);
