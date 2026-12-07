@@ -78,7 +78,11 @@ export function buildCrowd(cs, qBot) {
       if (Math.abs(o[0]) < 1.3 * cs && o[1] > cz + 1.2 * cs) { push(rails, run); run = []; } else run.push(o); // neck stays open
     });
     push(rails, run); // outer wall: ring bottom -> bend -> arm
-    const inner = t0.slice(ln.join).map((_, k) => edge(t0, t3, k + ln.join, 0.3 * cs));
+    // basin-side wall of the arm: only the part outside the ring, so the circle itself stays open
+    const out = (p) => ((p[0] / (OX + 0.2 * cs)) ** 2 + ((p[1] - cz) / (OZ + 0.2 * cs)) ** 2) > 1;
+    let k0 = ln.join;
+    while (k0 < t0.length - 1 && !out(edge(t0, t3, k0, 0.3 * cs))) k0++;
+    const inner = t0.slice(k0).map((_, k) => edge(t0, t3, k + k0, 0.3 * cs));
     push(rails, inner); // basin-side wall of the arm
     basin.push(inner);
   });
@@ -87,8 +91,7 @@ export function buildCrowd(cs, qBot) {
     const o = [];
     for (let a = 0; a <= 130; a += 2) {
       const p = [sgn * OX * Math.sin(a * RAD), cz - OZ * Math.cos(a * RAD)];
-      const near = basin.some((w) => w.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.28 * cs));
-      if (near) break;
+      if (a > BASE.JOIN_A - 16) break; // open where the arms come in
       o.push(p);
     }
     return o;
