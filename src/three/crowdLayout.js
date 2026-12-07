@@ -4,7 +4,7 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.4, ISL_X: 1.8, ISL_Z: 0.62, RING_DROP: 4.6, ARM_X: 4.4, ARM_Y0: 1.3, ARM_TOP: 5.4, JOIN_A: 124, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.6, ISL_X: 1.5, ISL_Z: 0.34, RING_DROP: 4.9, ARM_X: 4.3, ARM_Y0: 1.2, ARM_TOP: 6.6, JOIN_A: 126, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
@@ -138,7 +138,7 @@ export function buildRing(crowd, cs) {
   for (let i = 0; i < Math.max(...nT); i++) for (let t = 0; t < 4; t++) if (i < nT[t]) seats.push({ t, i, base: tlen[t] / 2 - 2.5 });
   const ring = { tracks, tcum, tlen, tp, seats, entries: [], armRows: [] };
   // each arm's queue starts a little way up the bend, so the front passenger can step onto the ring
-  const clear = 0.42 * cs; // keep arm passengers this far from every ring track
+  const clear = 0.12 * cs; // keep arm passengers this far from every ring track
   const dense = [];
   tracks.forEach((t) => t.forEach((p) => dense.push(p)));
   crowd.lanes.slice(0, 2).forEach((ln, li) => {

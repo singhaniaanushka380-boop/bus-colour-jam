@@ -205,8 +205,8 @@ export function buildGarage() {
 export function pawnGeometries() {
   return {
     // chubby gummy people: a fat rounded body, a round head and two stubby arms (pivot at the shoulder), one colour
-    body: geo('px-body', () => new THREE.CapsuleGeometry(0.34, 0.12, 5, 14)),
-    head: geo('px-head', () => new THREE.SphereGeometry(0.22, 16, 12)),
+    body: geo('px-body', () => new THREE.CapsuleGeometry(0.4, 0.26, 6, 16)),
+    head: geo('px-head', () => new THREE.SphereGeometry(0.27, 16, 12)),
     arm: geo('px-arm', () => new THREE.CapsuleGeometry(0.125, 0.2, 4, 10).translate(0, -0.2, 0)),
   };
 }
