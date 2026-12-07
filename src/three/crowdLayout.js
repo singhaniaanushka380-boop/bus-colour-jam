@@ -4,7 +4,7 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.4, ISL_X: 2.2, ISL_Z: 1.0, RING_DROP: 5.2, ARM_X: 5.0, ARM_Y0: 3.7, ARM_TOP: 8.2, JOIN_A: 84, JOIN_PHI: 38, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 7.1, JOIN_A: 80, JOIN_PHI: 38, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
@@ -62,7 +62,20 @@ export function buildCrowd(cs, qBot) {
   const lanes = [...armLanes, band];
 
   // ---- rails (white walls) as polylines
-  const push = (arr, pts, closed = false) => { if (pts.length > 1) arr.push({ pts, closed }); };
+  const chaikin = (pts) => { // rounds the corners (endpoints stay put)
+    let q = pts;
+    for (let it = 0; it < 2; it++) {
+      const o = [q[0]];
+      for (let i = 0; i < q.length - 1; i++) {
+        const a = q[i]; const b = q[i + 1];
+        o.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+      }
+      o.push(q[q.length - 1]);
+      q = o;
+    }
+    return q;
+  };
+  const push = (arr, pts, closed = false) => { if (pts.length > 1) arr.push({ pts: closed || pts.length < 4 ? pts : chaikin(pts), closed }); };
   const rails = [];
   const edge = (A, B, k, d) => {
     const dx = A[k][0] - B[k][0]; const dz = A[k][1] - B[k][1]; const l = Math.hypot(dx, dz) || 1;

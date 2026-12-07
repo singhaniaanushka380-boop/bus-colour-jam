@@ -77,11 +77,11 @@ function railGeometry(pts, closed, w, h) {
 }
 
 const THEMES = [
-  { name: 'park', sky: 0xc9ecff, top: 0x7ccd52, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x3ea34a, path: 0xf1e2b6, shelter: false },
-  { name: 'city', sky: 0xcfd8ee, top: 0x74c653, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x4aa35a, path: 0xc2c8dc, shelter: true },
-  { name: 'meadow', sky: 0xd8f3ff, top: 0x9bd95a, low: 0xe2e5ef, grid: 0xcdd2e3, bush: 0x2f9a56, path: 0xf3dfa8, shelter: false },
-  { name: 'autumn', sky: 0xffefd2, top: 0x86c94f, low: 0xe9e1d2, grid: 0xd6cdb9, bush: 0xc8641e, path: 0xf1dcae, shelter: false },
-  { name: 'snow', sky: 0xe3f1ff, top: 0x7fd05b, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
+  { name: 'park', sky: 0xc9ecff, top: 0x74dd24, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x3ea34a, path: 0xf1e2b6, shelter: false },
+  { name: 'city', sky: 0xcfd8ee, top: 0x74dd24, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x4aa35a, path: 0xc2c8dc, shelter: true },
+  { name: 'meadow', sky: 0xd8f3ff, top: 0x74dd24, low: 0xe2e5ef, grid: 0xcdd2e3, bush: 0x2f9a56, path: 0xf3dfa8, shelter: false },
+  { name: 'autumn', sky: 0xffefd2, top: 0x74dd24, low: 0xe9e1d2, grid: 0xd6cdb9, bush: 0xc8641e, path: 0xf1dcae, shelter: false },
+  { name: 'snow', sky: 0xe3f1ff, top: 0x74dd24, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
 ];
 
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -412,7 +412,7 @@ export class TerminalStage {
     const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
-    const cs = (Rr + 0.4) / 7.7;
+    const cs = (Rr + 0.4) / 8.3;
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);
@@ -513,40 +513,53 @@ export class TerminalStage {
 
   /** Benches and flowering bushes on the lawn round the crowd lanes. */
   _buildProps(lg, th, Rr) {
-    const bush = (x, z, k, flowers) => {
-      const m = new THREE.Mesh(sharedGeo('bush', () => new THREE.SphereGeometry(0.34, 12, 9)), lambert(th.bush));
-      m.position.set(x, 0.18 * k, z);
-      m.scale.set(k, 0.75 * k, k);
-      m.castShadow = true;
+    // scenery from the track art: trees in the corners, flowers, grass tufts and rocks round the crowd area (positions in
+    // 1/65 "crowd units" of the art, relative to the middle of the circle)
+    const { cs, cz } = this.L;
+    const at = (u, v) => ({ x: ((u - 615) / 65) * cs, z: cz + ((v - 575) / 65) * cs });
+    const add = (geom, mat, x, y, z, sx = 1, sy = 1, sz = 1, shadow = false) => {
+      const m = new THREE.Mesh(geom, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.castShadow = shadow;
       lg.add(m);
-      if (flowers) {
-        [[0.25, 0.3, 0xff7ac0], [-0.2, 0.35, 0xffffff], [0.05, 0.42, 0xffd23f]].forEach(([dx, dz, c]) => {
-          const f = new THREE.Mesh(sharedGeo('flower', () => new THREE.SphereGeometry(0.06, 6, 5)), lambert(c));
-          f.position.set(x + dx * k, 0.4 * k, z + dz * k * 0.5);
-          lg.add(f);
-        });
-      }
+      return m;
     };
-    for (const sgn of [-1, 1]) {
-      const x = sgn * (Rr - 0.55);
-      bush(x, Q_BOT - 0.7, 1.0, true);
-      bush(x - sgn * 0.6, Q_BOT - 1.4, 0.7, false);
-      if (Rr > 6.6) {
-        this._box(lg, 0.8, 0.07, 0.26, 0x9b6a3c, x - sgn * 1.4, 0.3, Q_BOT - 0.9, { shadow: true });
-        this._box(lg, 0.8, 0.24, 0.05, 0x9b6a3c, x - sgn * 1.4, 0.46, Q_BOT - 1.05);
+    const sph = sharedGeo('pr-sph', () => new THREE.SphereGeometry(0.5, 12, 9));
+    const cone = sharedGeo('pr-cone', () => new THREE.ConeGeometry(0.07, 0.45, 5));
+    const trunk = sharedGeo('pr-trunk', () => new THREE.CylinderGeometry(0.12, 0.17, 0.6, 8));
+    const trees = [[60, 35], [1175, 35], [75, 935], [1165, 865]];
+    trees.forEach(([u, v]) => {
+      const p = at(u, v);
+      const k = cs * 1.05;
+      add(trunk, lambert(0x8a5a32), p.x, 0.3 * k, p.z, k, k, k, true);
+      [[0, 0.95, 0, 0.8], [-0.34, 0.72, 0.1, 0.55], [0.34, 0.74, -0.05, 0.55], [0.05, 1.3, 0.05, 0.5]].forEach(([dx, dy, dz, r], i) =>
+        add(sph, lambert(i % 2 ? 0x3fc03a : 0x2fae34), p.x + dx * k, dy * k, p.z + dz * k, r * 1.7 * k, r * 1.55 * k, r * 1.7 * k, true));
+    });
+    const white = lambert(0xffffff);
+    const yellow = lambert(0xffd23f);
+    [[885, 85], [45, 455], [105, 695], [1180, 465], [1135, 710], [975, 1130 - 120], [290, 1015 - 60], [1025, 1010 - 60]].forEach(([u, v]) => {
+      if (v > 1040) return;
+      const p = at(u, v);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        add(sph, white, p.x + Math.cos(a) * 0.1 * cs, 0.04, p.z + Math.sin(a) * 0.1 * cs, 0.17 * cs, 0.07 * cs, 0.17 * cs);
       }
-      // a round tree behind each lane
-      const trunk = new THREE.Mesh(sharedGeo('trunk', () => new THREE.CylinderGeometry(0.12, 0.16, 0.7, 8)), lambert(0x8a5a32));
-      trunk.position.set(sgn * (Rr + 0.6), 0.35, Q_BOT - 2.6);
-      trunk.castShadow = true;
-      lg.add(trunk);
-      const crown = new THREE.Mesh(sharedGeo('crown', () => new THREE.SphereGeometry(0.62, 14, 10)), lambert(th.bush));
-      crown.position.set(sgn * (Rr + 0.6), 1.05, Q_BOT - 2.6);
-      crown.castShadow = true;
-      lg.add(crown);
-      // island between the lanes
-      bush(sgn * 0.9, Q_BOT - 4.2, 0.8, sgn > 0);
-    }
+      add(sph, yellow, p.x, 0.07, p.z, 0.15 * cs, 0.1 * cs, 0.15 * cs);
+    });
+    const grass = lambert(0x35b52a);
+    [[215, 45], [350, 295], [880, 295], [80, 545], [60, 790], [330, 1090 - 100], [965, 925], [1155, 555]].forEach(([u, v]) => {
+      const p = at(u, v);
+      [[-0.1, 0, -0.25], [0.1, 0.02, 0.25], [0, -0.06, 0]].forEach(([dx, dz, tilt]) => {
+        const m = add(cone, grass, p.x + dx * cs, 0.2 * cs, p.z + dz * cs, cs, cs * 1.1, cs);
+        m.rotation.z = tilt;
+      });
+    });
+    const rock = lambert(0xb9bcc4);
+    [[1100, 960], [210, 1010]].forEach(([u, v]) => {
+      const p = at(u, v);
+      add(sph, rock, p.x, 0.1 * cs, p.z, 0.55 * cs, 0.32 * cs, 0.45 * cs, true);
+    });
   }
 
   _colorOf(name) {
