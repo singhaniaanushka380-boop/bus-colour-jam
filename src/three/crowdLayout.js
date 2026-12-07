@@ -83,7 +83,6 @@ export function buildCrowd(cs, qBot) {
     let k0 = ln.join;
     while (k0 < t0.length - 1 && !out(edge(t0, t3, k0, 0.3 * cs))) k0++;
     const inner = t0.slice(k0).map((_, k) => edge(t0, t3, k + k0, 0.3 * cs));
-    push(rails, inner); // basin-side wall of the arm
     basin.push(inner);
   });
   // rim over the top of the ring: stops where it meets an arm wall
@@ -97,7 +96,8 @@ export function buildCrowd(cs, qBot) {
     return o;
   };
   const rl = rim(-1).reverse(); const rr = rim(1);
-  push(rails, rl.concat(rr.slice(1)));
+  // one continuous wall: left arm's inner wall -> rim over the top of the circle -> right arm's inner wall
+  push(rails, [...basin[0].slice().reverse(), ...rl, ...rr.slice(1), ...basin[1]]);
   push(rails, [[-1.25 * cs, cz + IZ + LW + 0.15 * cs], [-1.25 * cs, qBot + 0.4]]);
   push(rails, [[1.25 * cs, cz + IZ + LW + 0.15 * cs], [1.25 * cs, qBot + 0.4]]);
   return { cz, lanes, rails, along, LW, IX, IZ, zTop: cz - BASE.ARM_TOP * cs, half: BASE.ARM_X * cs + LW + 0.3 * cs };
