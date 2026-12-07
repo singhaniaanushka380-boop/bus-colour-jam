@@ -412,7 +412,7 @@ export class TerminalStage {
     const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
-    const cs = (Rr + 0.4) / 7.4;
+    const cs = (Rr + 0.4) / 7.7;
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);

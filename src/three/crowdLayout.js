@@ -4,7 +4,7 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.6, ISL_X: 1.5, ISL_Z: 0.34, RING_DROP: 4.9, ARM_X: 4.3, ARM_Y0: 1.2, ARM_TOP: 6.6, JOIN_A: 126, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.4, ISL_X: 2.2, ISL_Z: 1.0, RING_DROP: 5.2, ARM_X: 5.0, ARM_Y0: 1.3, ARM_TOP: 8.2, JOIN_A: 126, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
