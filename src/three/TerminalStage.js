@@ -84,6 +84,7 @@ const THEMES = [
   { name: 'snow', sky: 0xe3f1ff, top: 0x74dd24, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
 ];
 
+let artTexCache = null;
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const heading = (dx, dz) => Math.atan2(-dz, dx);
 function smoothPath(pts, radius = 0.6, steps = 7) {
@@ -426,7 +427,7 @@ export class TerminalStage {
     this.lg = lg;
     this.scene.add(lg);
     this.scene.background.setHex(theme.sky);
-    this.ground.material.color.setHex(theme.top);
+    this.ground.material.color.setHex(0x67f905); // the lime of the track art
 
     // the world: themed ground behind, asphalt road band with the bays, pavement for the parking grid
     const roadTop = Q_BOT + 0.45;
@@ -441,17 +442,22 @@ export class TerminalStage {
     for (let i = 0; i <= w; i++) this._box(lot, 0.025, 0.02, h, theme.grid, i - w / 2, 0.01, 0, { receive: false });
     for (let j = 0; j <= h; j++) this._box(lot, w, 0.02, 0.025, theme.grid, 0, 0.01, j - h / 2, { receive: false });
 
-    // white curbs: solid, thick rails (continuous ribbons, not dots): the island, the outer edge of the ring (open at the
-    // neck) and the two walls of the neck
-    const rails = crowd.rails;
-    const curbMat = lambert(0xe8edf4);
-    curbMat.side = THREE.DoubleSide;
-    rails.forEach((r) => {
-      const m = new THREE.Mesh(railGeometry(r.pts, r.closed, 0.36, 0.24), curbMat);
-      m.receiveShadow = true;
-      lg.add(m);
-    });
-    this._buildProps(lg, theme, Rr);
+    // the track art (rails, grass, trees, flowers, rocks) lies flat on the ground, scaled with the crowd area. Pixel -> world
+    // mapping was fitted on the art: 65.375 px per unit horizontally, 65 vertically, x = 0 at px 614.75, queue exit z at py 1015.5
+    const ART = { w: 1230, h: 1045, ax: 65.375, az: 65, bx: 614.75, bz: 1015.5 };
+    if (!artTexCache) {
+      artTexCache = new THREE.TextureLoader().load('assets/ground_track.webp'); // loaded once, kept for the session
+      artTexCache.colorSpace = THREE.SRGBColorSpace;
+      artTexCache.anisotropy = 4;
+    }
+    const artTex = artTexCache;
+    const art = new THREE.Mesh(
+      new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
+      new THREE.MeshLambertMaterial({ map: artTex }),
+    );
+    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.004, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
+    art.receiveShadow = true;
+    lg.add(art);
     // little white gate booth at the edge of the road
     this._box(lg, 1.0, 0.75, 0.7, 0xf4f6fb, 2.3, 0.37, ROAD_Z + 0.55, { shadow: true });
     this._box(lg, 1.12, 0.1, 0.82, 0x8a93a8, 2.3, 0.8, ROAD_Z + 0.55, { shadow: true });

@@ -4,13 +4,13 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 7.1, JOIN_A: 80, JOIN_PHI: 38, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 7.1, JOIN_A: 80, RING_KX: 1.3, JOIN_PHI: 38, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
   const cz = qBot - BASE.RING_DROP * cs;
   const along = BASE.ALONG * cs;
-  const OX = IX + LW + 0.2 * cs; const OZ = IZ + LW + 0.2 * cs;
+  const OX = IX + LW * BASE.RING_KX + 0.2 * cs; const OZ = IZ + LW + 0.2 * cs;
   const qs = [0, 1, 2, 3].map((k) => ((k + 0.5) / 4) * LW);
   const ring = (rx, rz, sgn, a0, a1, step) => {
     const o = [];
@@ -35,7 +35,7 @@ export function buildCrowd(cs, qBot) {
   const armLanes = [-1, 1].map((sgn) => {
     const joinIdx = [];
     const tracks = qs.map((q) => {
-      const o = ring(IX + q, IZ + q, sgn, 174, BASE.JOIN_A, -2);
+      const o = ring(IX + q * BASE.RING_KX, IZ + q, sgn, 174, BASE.JOIN_A, -2);
       joinIdx.push(o.length - 1);
       const p0 = o[o.length - 1];
       const pr = o[o.length - 2];
@@ -56,7 +56,7 @@ export function buildCrowd(cs, qBot) {
     return ln;
   });
   // ---- band over the top of the ring (front = its left end)
-  const bandTracks = qs.map((q) => ring(IX + q, IZ + q, 1, -BASE.BAND_A, BASE.BAND_A, 2));
+  const bandTracks = qs.map((q) => ring(IX + q * BASE.RING_KX, IZ + q, 1, -BASE.BAND_A, BASE.BAND_A, 2));
   const band = finish(bandTracks);
   band.sgn = 0;
   const lanes = [...armLanes, band];
@@ -143,7 +143,7 @@ export function buildRing(crowd, cs) {
   const qs = [0, 1, 2, 3].map((k) => ((k + 0.5) / 4) * LW);
   const tracks = qs.map((q) => {
     const o = [];
-    for (let a = 0; a <= 360; a += 2) o.push([(IX + q) * Math.sin(a * RAD), cz - (IZ + q) * Math.cos(a * RAD)]);
+    for (let a = 0; a <= 360; a += 2) o.push([(IX + q * BASE.RING_KX) * Math.sin(a * RAD), cz - (IZ + q) * Math.cos(a * RAD)]);
     return o;
   });
   const lens = (poly) => { const c = [0]; for (let i = 1; i < poly.length; i++) c.push(c[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1])); return c; };
