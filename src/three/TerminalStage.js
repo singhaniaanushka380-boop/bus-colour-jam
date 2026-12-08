@@ -7,7 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
-import { buildCrowd, buildRing, ringPose, slotOf } from './crowdLayout.js';
+import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -639,8 +639,11 @@ export class TerminalStage {
 
   /** Arc position of circle seat j on its own track (rows are `tp` apart, so the spacing is equal all round). */
   _seatS(j) {
-    const sv = this.L.ring.seats[j];
-    return mod(sv.base + this.flow - sv.i * this.L.ring.tp[sv.t], this.L.ring.tlen[sv.t]);
+    const { ring } = this.L;
+    const sv = ring.seats[j];
+    // same angle on every track: rows of four stay together on one radial line while the circle turns (flow = distance on the
+    // middle track)
+    return ringArc(ring, sv.t, 0.44 + this.flow / ring.flowLen - sv.i / ring.rows);
   }
 
   _seatPose(j) {
@@ -987,7 +990,8 @@ export class TerminalStage {
       if (this.slots[j]) continue;
       const t = ring.seats[j].t;
       const dist = mod(ring.entries[a][t] - this._seatS(j), ring.tlen[t]); // how far this seat still has to ride to pass the entry
-      if (dist < ahead || dist > ahead + ring.tp[t] * 0.9) continue;
+      const aheadT = (ahead * ring.tlen[t]) / ring.flowLen; // the same angle on every track
+      if (dist < aheadT || dist > aheadT + ring.tp[t] * 0.9) continue;
       const bt = Math.round(ball.d) % QW;
       const key = Math.abs(t - (Math.floor(Math.round(ball.d) / QW) % 2 ? QW - 1 - bt : bt)) + t * 1e-3;
       if (key < bestKey) { bestKey = key; best = j; }

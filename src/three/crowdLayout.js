@@ -149,11 +149,13 @@ export function buildRing(crowd, cs) {
   const lens = (poly) => { const c = [0]; for (let i = 1; i < poly.length; i++) c.push(c[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1])); return c; };
   const tcum = tracks.map(lens);
   const tlen = tcum.map((c) => c[c.length - 1]);
-  const nT = tlen.map((l) => Math.floor(l / along));
-  const tp = tlen.map((l, t) => l / nT[t]);
+  // rows of four side by side (one passenger per track, on the same radial line): every track holds the same number of rows,
+  // so the rows stay together all the way round (the outer tracks just have wider gaps between their passengers)
+  const rows = Math.floor(tlen[1] / (0.55 * cs));
+  const tp = tlen.map((l) => l / rows);
   const seats = [];
-  for (let i = 0; i < Math.max(...nT); i++) for (let t = 0; t < 4; t++) if (i < nT[t]) seats.push({ t, i, base: tlen[t] / 2 - 2.5 });
-  const ring = { tracks, tcum, tlen, tp, seats, entries: [], armRows: [] };
+  for (let i = 0; i < rows; i++) for (let t = 0; t < 4; t++) seats.push({ t, i, base: tlen[t] * 0.44 });
+  const ring = { tracks, tcum, tlen, tp, seats, rows, flowLen: tlen[1], entries: [], armRows: [] };
   // each arm's queue starts a little way up the bend, so the front passenger can step onto the ring
   const clear = 0.12 * cs; // keep arm passengers this far from every ring track
   const dense = [];
@@ -195,4 +197,19 @@ export function ringPose(ring, t, S, out = {}) {
   out.dx = b[0] - a[0];
   out.dz = b[1] - a[1];
   return out;
+}
+
+/**
+ * Arc distance on ring track t for fraction `fr` (0..1) round the ring, 0 = top, clockwise. The fraction is measured along the middle
+ * track (equal spacing there) and the same point of the ellipse is used on every track, so the four of a row share one radial line.
+ */
+export function ringArc(ring, t, fr) {
+  const m = ring.tcum[1];
+  const target = (((fr % 1) + 1) % 1) * ring.tlen[1];
+  let lo = 1; let hi = m.length - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (m[mid] < target) lo = mid + 1; else hi = mid; }
+  const idx = lo - 1 + (target - m[lo - 1]) / ((m[lo] - m[lo - 1]) || 1);
+  const c = ring.tcum[t];
+  const i0 = Math.floor(idx);
+  return c[i0] + (c[Math.min(i0 + 1, c.length - 1)] - c[i0]) * (idx - i0);
 }
