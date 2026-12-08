@@ -21,15 +21,17 @@ export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const NOSE_Z = -3.9; // north end of the bays
+const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
+const NOSE_Z = -3.9 - UP; // north end of the bays
 const BAY_LEN = 2.4;
 const BAY_W = 1.05;
 const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
 const TILT = (18 * PI) / 180; // every bay leans 18 degrees (top end to the left)
 const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
 const AXZ = -Math.cos(TILT);
-const ROAD_Z = -0.7; // road in front of the bays
-const DEP_Z = -4.3; // departure lane in front of the queue
+const ROAD_Z = -0.7 - UP; // road in front of the bays
+const DEP_Z = -4.3 - UP; // departure lane in front of the queue
+const ROAD_TOP = DEP_Z - 0.1; // north kerb: the asphalt covers the lower end of the exit tubes in the art
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
 const PS = 1.05; // passenger scale (a little bigger than the spacing so the crowd packs tight)
@@ -430,9 +432,9 @@ export class TerminalStage {
     this.ground.material.color.setHex(0x67f905); // the lime of the track art
 
     // the world: themed ground behind, asphalt road band with the bays, pavement for the parking grid
-    const roadTop = Q_BOT + 0.45;
+    const roadTop = ROAD_TOP;
     const roadBot = ROAD_Z + 0.5;
-    this._box(lg, 80, 0.1, roadBot - roadTop, 0x454b5f, 0, -0.05, (roadTop + roadBot) / 2);
+    this._box(lg, 80, 0.1, roadBot - roadTop, 0x454b5f, 0, -0.044, (roadTop + roadBot) / 2); // top at 0.006: above the art (0.001)
     this._box(lg, 80, 0.12, 0.12, 0xf1f3f8, 0, 0.0, roadTop, { receive: false }); // kerbs
     this._box(lg, 80, 0.12, 0.12, 0xf1f3f8, 0, 0.0, roadBot, { receive: false });
     this._box(lg, 80, 0.1, 40, theme.low, 0, -0.05, roadBot + 20);
@@ -455,7 +457,7 @@ export class TerminalStage {
       new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
       new THREE.MeshLambertMaterial({ map: artTex }),
     );
-    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.004, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
+    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
     art.receiveShadow = true;
     lg.add(art);
     // little white gate booth at the edge of the road
@@ -1021,7 +1023,7 @@ export class TerminalStage {
     const nose = this.bayNose(bay);
     const side = ((seat % 4) - 1.5) * 0.2; // a row of four steps in side by side
     const door = v3(nose.x + AXX * 0.45 - AXZ * side, PAX_Y, nose.z + AXZ * 0.45 + AXX * side);
-    const pts = [v3(from.x, 0, from.z), v3(0, 0, Q_BOT + 0.1), v3(door.x, 0, door.z)];
+    const pts = [v3(from.x, 0, from.z), v3(0, 0, ROAD_TOP + 0.15), v3(door.x, 0, door.z)];
     const l1 = pts[0].distanceTo(pts[1]);
     const l2 = pts[1].distanceTo(pts[2]);
     const run = ((l1 + l2) / 7) * 1000;
