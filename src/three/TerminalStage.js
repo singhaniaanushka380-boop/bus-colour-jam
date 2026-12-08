@@ -21,6 +21,7 @@ export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
+const CROWD_K = 0.8; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const NOSE_Z = -3.9 - UP; // north end of the bays
 const BAY_LEN = 2.4;
@@ -415,7 +416,7 @@ export class TerminalStage {
     const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
-    const cs = (Rr + 0.4) / 8.3;
+    const cs = ((Rr + 0.4) / 8.3) * CROWD_K; // CROWD_K < 1: the whole crowd area (track art, ring, passengers) shrinks together, proportions unchanged
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);
