@@ -7,6 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
+import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -20,35 +21,73 @@ export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const NOSE_Z = -3.9; // north end of the bays
+const CROWD_K = 0.8; // scale of the green crowd area relative to the screen width
+const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
+const NOSE_Z = -3.9 - UP; // north end of the bays
 const BAY_LEN = 2.4;
 const BAY_W = 1.05;
 const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
 const TILT = (18 * PI) / 180; // every bay leans 18 degrees (top end to the left)
 const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
 const AXZ = -Math.cos(TILT);
-const ROAD_Z = -0.7; // road in front of the bays
-const DEP_Z = -4.3; // departure lane in front of the queue
+const ROAD_Z = -0.7 - UP; // road in front of the bays
+const DEP_Z = -4.3 - UP; // departure lane in front of the queue
+const ROAD_TOP = DEP_Z - 0.1; // north kerb: the asphalt covers the lower end of the exit tubes in the art
 const Q_BOT = -4.85; // z of the queue exit (bottom of the crowd loop)
 const QW = 4; // passengers side by side in the crowd lane (a row of four boards together)
-const LANE_W = 2.2; // width of the crowd lane = four tracks of passengers
-const ALONG = 0.55; // spacing between rows along the lane
-const PS = 0.86; // passenger scale
-const ISL_X = 2.26; // the small island inside the ring
-const ISL_Z = 0.57;
-const RING_DROP = 4.4; // ring centre sits this far north of the exit line Q_BOT
+const PS = 1.05; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
-const POOL_EXTRA = 12;
+const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
+const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
+const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
+const BOOST_V = 10; // top conveyor speed while passengers are called to the gate
+const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
+const GATE_W = 2.0; // passengers up to this far past the gate can still be called out of the crowd
+const mod = (a, n) => ((a % n) + n) % n;
 
+
+/** Solid rail (a flat-topped wall) along a polyline on the ground: width `w`, height `h`. Corners are mitred. */
+function railGeometry(pts, closed, w, h) {
+  const n = pts.length;
+  const pos = [];
+  const idx = [];
+  const nrm = (i) => {
+    const a = pts[(i - 1 + n) % n]; const b = pts[(i + 1) % n];
+    const p = closed || (i > 0 && i < n - 1) ? [b[0] - a[0], b[1] - a[1]] : i === 0 ? [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]] : [pts[n - 1][0] - pts[n - 2][0], pts[n - 1][1] - pts[n - 2][1]];
+    const l = Math.hypot(p[0], p[1]) || 1;
+    return [-p[1] / l, p[0] / l];
+  };
+  for (let i = 0; i < n; i++) {
+    const [nx, nz] = nrm(i);
+    const [x, z] = pts[i];
+    const hw = w / 2;
+    // 4 vertices per point: left-bottom, left-top, right-top, right-bottom
+    pos.push(x + nx * hw, 0, z + nz * hw, x + nx * hw, h, z + nz * hw, x - nx * hw, h, z - nz * hw, x - nx * hw, 0, z - nz * hw);
+  }
+  const segs = closed ? n : n - 1;
+  for (let i = 0; i < segs; i++) {
+    const a = i * 4; const b = ((i + 1) % n) * 4;
+    for (let k = 0; k < 3; k++) { // left wall, top, right wall
+      const p0 = a + k; const p1 = a + k + 1; const q0 = b + k; const q1 = b + k + 1;
+      idx.push(p0, q0, p1, p1, q0, q1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
 
 const THEMES = [
-  { name: 'park', sky: 0xc9ecff, top: 0x7ccd52, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x3ea34a, path: 0xf1e2b6, shelter: false },
-  { name: 'city', sky: 0xcfd8ee, top: 0xd4d9ea, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x4aa35a, path: 0xc2c8dc, shelter: true },
-  { name: 'meadow', sky: 0xd8f3ff, top: 0x9bd95a, low: 0xe2e5ef, grid: 0xcdd2e3, bush: 0x2f9a56, path: 0xf3dfa8, shelter: false },
-  { name: 'autumn', sky: 0xffefd2, top: 0xd7b05a, low: 0xe9e1d2, grid: 0xd6cdb9, bush: 0xc8641e, path: 0xf1dcae, shelter: false },
-  { name: 'snow', sky: 0xe3f1ff, top: 0xeaf4fc, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
+  { name: 'park', sky: 0xc9ecff, top: 0x74dd24, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x3ea34a, path: 0xf1e2b6, shelter: false },
+  { name: 'city', sky: 0xcfd8ee, top: 0x74dd24, low: 0xdde1ee, grid: 0xcdd2e3, bush: 0x4aa35a, path: 0xc2c8dc, shelter: true },
+  { name: 'meadow', sky: 0xd8f3ff, top: 0x74dd24, low: 0xe2e5ef, grid: 0xcdd2e3, bush: 0x2f9a56, path: 0xf3dfa8, shelter: false },
+  { name: 'autumn', sky: 0xffefd2, top: 0x74dd24, low: 0xe9e1d2, grid: 0xd6cdb9, bush: 0xc8641e, path: 0xf1dcae, shelter: false },
+  { name: 'snow', sky: 0xe3f1ff, top: 0x74dd24, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
 ];
 
+let artTexCache = null;
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const heading = (dx, dz) => Math.atan2(-dz, dx);
 function smoothPath(pts, radius = 0.6, steps = 7) {
@@ -148,7 +187,15 @@ export class TerminalStage {
     this.level = null;
     this.lg = null;
     this.buses = [];
-    this.qrec = new Map();
+    this.slots = []; // the circle's seats (rows of four); null = empty
+    this.ringList = []; // passengers on the circle in queue order
+    this.arms = [{ list: [] }, { list: [] }]; // the two waiting arms (left first)
+    this.merging = []; // arm passengers stepping onto the circle
+    this.claims = []; // boarding calls (FIFO): a passenger of the front colour is brought to the gate
+    this.flow = null; // loop distance of the leading passenger (advances every frame)
+    this.vFlow = IDLE_V;
+    this.holdUntil = 0;
+    this._pp = { x: 0, z: 0, dx: 1, dz: 0, s: 1 };
     this.q = [];
     this.qNext = 0;
     this.hitList = [];
@@ -187,6 +234,7 @@ export class TerminalStage {
     this._mG = new THREE.Matrix4();
     this._mP = new THREE.Matrix4();
     this._mM = new THREE.Matrix4();
+    this._mQ = new THREE.Matrix4();
     this._vs = new THREE.Vector3();
     this._buildLights();
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-PI / 2), lambert(0x7bd957));
@@ -350,7 +398,11 @@ export class TerminalStage {
       this.lg = null;
     }
     this.buses = [];
-    this.qrec = new Map();
+    this.claims.forEach((c) => c.res(false));
+    this.claims = [];
+    this.ringList = [];
+    this.merging = [];
+    this.flow = null;
     this.hitList = [];
     this.garages = [];
   }
@@ -363,50 +415,27 @@ export class TerminalStage {
     const lotCZ = ROAD_Z + 0.9 + h / 2;
     const Rr = Math.max(w / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
-    // Crowd lanes: each of the two lanes is exactly 4 passengers wide. A lane starts at the exit (the bottom of the oval ring,
-    // next to the neck), runs round half of the ring (tracks = concentric ellipses round a small island) and then flares out
-    // into an arm that reaches the top corner. Row r of a lane stands at the same ring angle on all four tracks.
-    const cz = Q_BOT - RING_DROP;
-    const lanes = [-1, 1].map((sgn) => {
-      const trackPts = (q) => {
-        const out = [];
-        const rx = ISL_X + q; const rz = ISL_Z + q;
-        for (let a = 174; a >= 80; a -= 2) {
-          const t = (a * PI) / 180;
-          out.push([sgn * rx * Math.sin(t), cz - rz * Math.cos(t)]);
-        }
-        const j = out[out.length - 1];
-        const topX = sgn * (3.6 + q); const topZ = cz - 3.2;
-        for (let k = 1; k <= 8; k++) {
-          const u = k / 8;
-          const e = u * u * (3 - 2 * u); // ease: the arm flares outward
-          out.push([j[0] + (topX - j[0]) * (0.35 * u + 0.65 * e), j[1] + (topZ - j[1]) * u]);
-        }
-        return out;
-      };
-      const tracks = [0, 1, 2, 3].map((k) => trackPts(((k + 0.5) / 4) * LANE_W));
-      const pts = trackPts(LANE_W / 2);
-      const cum = [0];
-      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      return { pts, cum, len: cum[cum.length - 1], tracks, sgn };
-    });
-    const visLane = Math.floor((lanes[0].len - 0.6) / ALONG) * QW;
+    // the crowd area (ring, U lanes, band) scales with the screen width
+    const cs = ((Rr + 0.4) / 8.3) * CROWD_K; // CROWD_K < 1: the whole crowd area (track art, ring, passengers) shrinks together, proportions unchanged
+    const crowd = buildCrowd(cs, Q_BOT);
+    const { cz, lanes, along } = crowd;
+    const ring = buildRing(crowd, cs);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: cz - 3.4, cz,
+      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
-      lanes, visLane, theme,
+      lanes, ring, theme,
     };
     const L = this.L;
     const lg = new THREE.Group();
     this.lg = lg;
     this.scene.add(lg);
     this.scene.background.setHex(theme.sky);
-    this.ground.material.color.setHex(theme.top);
+    this.ground.material.color.setHex(0x67f905); // the lime of the track art
 
     // the world: themed ground behind, asphalt road band with the bays, pavement for the parking grid
-    const roadTop = Q_BOT + 0.45;
+    const roadTop = ROAD_TOP;
     const roadBot = ROAD_Z + 0.5;
-    this._box(lg, 80, 0.1, roadBot - roadTop, 0x454b5f, 0, -0.05, (roadTop + roadBot) / 2);
+    this._box(lg, 80, 0.1, roadBot - roadTop, 0x454b5f, 0, -0.044, (roadTop + roadBot) / 2); // top at 0.006: above the art (0.001)
     this._box(lg, 80, 0.12, 0.12, 0xf1f3f8, 0, 0.0, roadTop, { receive: false }); // kerbs
     this._box(lg, 80, 0.12, 0.12, 0xf1f3f8, 0, 0.0, roadBot, { receive: false });
     this._box(lg, 80, 0.1, 40, theme.low, 0, -0.05, roadBot + 20);
@@ -416,38 +445,22 @@ export class TerminalStage {
     for (let i = 0; i <= w; i++) this._box(lot, 0.025, 0.02, h, theme.grid, i - w / 2, 0.01, 0, { receive: false });
     for (let j = 0; j <= h; j++) this._box(lot, w, 0.02, 0.025, theme.grid, 0, 0.01, j - h / 2, { receive: false });
 
-    // white curbs: outer edge of the arms + ring, the island edge, and the two walls of the neck
-    const curbPts = [];
-    const addCurb = (x, z, ang) => curbPts.push([x, z, ang]);
-    lanes.forEach((ln) => {
-      const t0 = ln.tracks[0]; const t3 = ln.tracks[3];
-      const edge = (a, b, k, sign) => {
-        const ax = a[k][0]; const az = a[k][1];
-        const dx = ax - b[k][0]; const dz = az - b[k][1];
-        const l = Math.hypot(dx, dz) || 1;
-        return [ax + sign * (dx / l) * 0.3, az + sign * (dz / l) * 0.3];
-      };
-      let lastO = null; let lastI = null;
-      for (let k = 0; k < t3.length; k++) {
-        const o = edge(t3, t0, k, 1);
-        if (!(Math.abs(o[0]) < 1.35 && o[1] > cz + 1.2)) { // leave the neck open
-          if (!lastO || Math.hypot(o[0] - lastO[0], o[1] - lastO[1]) > 0.3) { addCurb(o[0], o[1], 0); lastO = o; }
-        }
-        const i2 = edge(t0, t3, k, 1);
-        if (!lastI || Math.hypot(i2[0] - lastI[0], i2[1] - lastI[1]) > 0.3) { addCurb(i2[0], i2[1], 0); lastI = i2; }
-      }
-    });
-    for (let z = cz + ISL_Z + LANE_W + 0.3; z <= Q_BOT + 0.4; z += 0.3) { addCurb(-1.25, z, 0); addCurb(1.25, z, 0); }
-    const curb = new THREE.InstancedMesh(sharedGeo('curb', () => new THREE.BoxGeometry(0.34, 0.2, 0.2)), lambert(0xf3f5fa), curbPts.length);
-    curbPts.forEach((c, i) => {
-      this._d.position.set(c[0], 0.05, c[1]);
-      this._d.rotation.y = 0;
-      this._d.updateMatrix();
-      curb.setMatrixAt(i, this._d.matrix);
-    });
-    curb.receiveShadow = true;
-    lg.add(curb);
-    this._buildProps(lg, theme, Rr);
+    // the track art (rails, grass, trees, flowers, rocks) lies flat on the ground, scaled with the crowd area. Pixel -> world
+    // mapping was fitted on the art: 65.375 px per unit horizontally, 65 vertically, x = 0 at px 614.75, queue exit z at py 1015.5
+    const ART = { w: 1230, h: 1045, ax: 65.375, az: 65, bx: 614.75, bz: 1015.5 };
+    if (!artTexCache) {
+      artTexCache = new THREE.TextureLoader().load('assets/ground_track.webp'); // loaded once, kept for the session
+      artTexCache.colorSpace = THREE.SRGBColorSpace;
+      artTexCache.anisotropy = 4;
+    }
+    const artTex = artTexCache;
+    const art = new THREE.Mesh(
+      new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
+      new THREE.MeshLambertMaterial({ map: artTex }),
+    );
+    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
+    art.receiveShadow = true;
+    lg.add(art);
     // little white gate booth at the edge of the road
     this._box(lg, 1.0, 0.75, 0.7, 0xf4f6fb, 2.3, 0.37, ROAD_Z + 0.55, { shadow: true });
     this._box(lg, 1.12, 0.1, 0.82, 0x8a93a8, 2.3, 0.8, ROAD_Z + 0.55, { shadow: true });
@@ -490,7 +503,7 @@ export class TerminalStage {
     });
 
     // instanced stickman crowd: 6 draw calls for the whole queue
-    const cap = L.visLane * 2 + POOL_EXTRA;
+    const cap = L.ring.seats.length + L.ring.armRows[0] * QW + L.ring.armRows[1] * QW + POOL_EXTRA;
     const g = pawnGeometries();
     const mk = (geom, shadow) => {
       const m = new THREE.InstancedMesh(geom, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.32, metalness: 0.0 }), cap); // glossy pawns
@@ -499,7 +512,7 @@ export class TerminalStage {
       lg.add(m);
       return m;
     };
-    this.parts = { body: mk(g.body, true), head: mk(g.head, true) };
+    this.parts = { body: mk(g.body, true), head: mk(g.head, true), armL: mk(g.arm, false), armR: mk(g.arm, false) };
     this.cap = cap;
     this.free = [];
     this._hideAll();
@@ -509,40 +522,53 @@ export class TerminalStage {
 
   /** Benches and flowering bushes on the lawn round the crowd lanes. */
   _buildProps(lg, th, Rr) {
-    const bush = (x, z, k, flowers) => {
-      const m = new THREE.Mesh(sharedGeo('bush', () => new THREE.SphereGeometry(0.34, 12, 9)), lambert(th.bush));
-      m.position.set(x, 0.18 * k, z);
-      m.scale.set(k, 0.75 * k, k);
-      m.castShadow = true;
+    // scenery from the track art: trees in the corners, flowers, grass tufts and rocks round the crowd area (positions in
+    // 1/65 "crowd units" of the art, relative to the middle of the circle)
+    const { cs, cz } = this.L;
+    const at = (u, v) => ({ x: ((u - 615) / 65) * cs, z: cz + ((v - 575) / 65) * cs });
+    const add = (geom, mat, x, y, z, sx = 1, sy = 1, sz = 1, shadow = false) => {
+      const m = new THREE.Mesh(geom, mat);
+      m.position.set(x, y, z);
+      m.scale.set(sx, sy, sz);
+      m.castShadow = shadow;
       lg.add(m);
-      if (flowers) {
-        [[0.25, 0.3, 0xff7ac0], [-0.2, 0.35, 0xffffff], [0.05, 0.42, 0xffd23f]].forEach(([dx, dz, c]) => {
-          const f = new THREE.Mesh(sharedGeo('flower', () => new THREE.SphereGeometry(0.06, 6, 5)), lambert(c));
-          f.position.set(x + dx * k, 0.4 * k, z + dz * k * 0.5);
-          lg.add(f);
-        });
-      }
+      return m;
     };
-    for (const sgn of [-1, 1]) {
-      const x = sgn * (Rr - 0.55);
-      bush(x, Q_BOT - 0.7, 1.0, true);
-      bush(x - sgn * 0.6, Q_BOT - 1.4, 0.7, false);
-      if (Rr > 6.6) {
-        this._box(lg, 0.8, 0.07, 0.26, 0x9b6a3c, x - sgn * 1.4, 0.3, Q_BOT - 0.9, { shadow: true });
-        this._box(lg, 0.8, 0.24, 0.05, 0x9b6a3c, x - sgn * 1.4, 0.46, Q_BOT - 1.05);
+    const sph = sharedGeo('pr-sph', () => new THREE.SphereGeometry(0.5, 12, 9));
+    const cone = sharedGeo('pr-cone', () => new THREE.ConeGeometry(0.07, 0.45, 5));
+    const trunk = sharedGeo('pr-trunk', () => new THREE.CylinderGeometry(0.12, 0.17, 0.6, 8));
+    const trees = [[60, 35], [1175, 35], [75, 935], [1165, 865]];
+    trees.forEach(([u, v]) => {
+      const p = at(u, v);
+      const k = cs * 1.05;
+      add(trunk, lambert(0x8a5a32), p.x, 0.3 * k, p.z, k, k, k, true);
+      [[0, 0.95, 0, 0.8], [-0.34, 0.72, 0.1, 0.55], [0.34, 0.74, -0.05, 0.55], [0.05, 1.3, 0.05, 0.5]].forEach(([dx, dy, dz, r], i) =>
+        add(sph, lambert(i % 2 ? 0x3fc03a : 0x2fae34), p.x + dx * k, dy * k, p.z + dz * k, r * 1.7 * k, r * 1.55 * k, r * 1.7 * k, true));
+    });
+    const white = lambert(0xffffff);
+    const yellow = lambert(0xffd23f);
+    [[885, 85], [45, 455], [105, 695], [1180, 465], [1135, 710], [975, 1130 - 120], [290, 1015 - 60], [1025, 1010 - 60]].forEach(([u, v]) => {
+      if (v > 1040) return;
+      const p = at(u, v);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        add(sph, white, p.x + Math.cos(a) * 0.1 * cs, 0.04, p.z + Math.sin(a) * 0.1 * cs, 0.17 * cs, 0.07 * cs, 0.17 * cs);
       }
-      // a round tree behind each lane
-      const trunk = new THREE.Mesh(sharedGeo('trunk', () => new THREE.CylinderGeometry(0.12, 0.16, 0.7, 8)), lambert(0x8a5a32));
-      trunk.position.set(sgn * (Rr + 0.6), 0.35, Q_BOT - 2.6);
-      trunk.castShadow = true;
-      lg.add(trunk);
-      const crown = new THREE.Mesh(sharedGeo('crown', () => new THREE.SphereGeometry(0.62, 14, 10)), lambert(th.bush));
-      crown.position.set(sgn * (Rr + 0.6), 1.05, Q_BOT - 2.6);
-      crown.castShadow = true;
-      lg.add(crown);
-      // island between the lanes
-      bush(sgn * 0.9, Q_BOT - 4.2, 0.8, sgn > 0);
-    }
+      add(sph, yellow, p.x, 0.07, p.z, 0.15 * cs, 0.1 * cs, 0.15 * cs);
+    });
+    const grass = lambert(0x35b52a);
+    [[215, 45], [350, 295], [880, 295], [80, 545], [60, 790], [330, 1090 - 100], [965, 925], [1155, 555]].forEach(([u, v]) => {
+      const p = at(u, v);
+      [[-0.1, 0, -0.25], [0.1, 0.02, 0.25], [0, -0.06, 0]].forEach(([dx, dz, tilt]) => {
+        const m = add(cone, grass, p.x + dx * cs, 0.2 * cs, p.z + dz * cs, cs, cs * 1.1, cs);
+        m.rotation.z = tilt;
+      });
+    });
+    const rock = lambert(0xb9bcc4);
+    [[1100, 960], [210, 1010]].forEach(([u, v]) => {
+      const p = at(u, v);
+      add(sph, rock, p.x, 0.1 * cs, p.z, 0.55 * cs, 0.32 * cs, 0.45 * cs, true);
+    });
   }
 
   _colorOf(name) {
@@ -552,7 +578,12 @@ export class TerminalStage {
 
   _hideAll() {
     this.free = [];
-    this.qrec = new Map();
+    this.claims.forEach((c) => c.res(false));
+    this.claims = [];
+    this.slots = this.L ? new Array(this.L.ring.seats.length).fill(null) : [];
+    this.ringList = [];
+    this.arms = [{ list: [] }, { list: [] }];
+    this.merging = [];
     this._mM.makeScale(0.0001, 0.0001, 0.0001);
     this._mM.setPosition(0, -50, 0);
     for (let i = this.cap - 1; i >= 0; i--) {
@@ -569,15 +600,26 @@ export class TerminalStage {
     const M = this._mM;
     const k = Math.sin(phase * 2) * 0.07 * amp; // squash & stretch while walking
     G.makeRotationY(yaw);
-    G.scale(this._vs.set(s * PS * (1 + k), s * PS * (1 - k), s * PS * (1 + k)));
+    G.scale(this._vs.set(s * PS * this.L.cs * (1 + k), s * PS * this.L.cs * (1 - k), s * PS * this.L.cs * (1 + k)));
     G.setPosition(x, y, z);
     const part = (mesh, oy) => {
       P.makeTranslation(0, oy, 0);
       M.multiplyMatrices(G, P);
       mesh.setMatrixAt(slot, M);
     };
-    part(this.parts.body, 0.4);
-    part(this.parts.head, 0.84);
+    part(this.parts.body, 0.46);
+    part(this.parts.head, 0.92);
+    // arms: hang from the shoulders, splayed outwards a little and swinging while walking (forward = +X, sides = +/-Z)
+    const swing = Math.sin(phase * 2) * 0.7 * amp;
+    const arm = (mesh, side) => {
+      P.makeRotationZ(swing * side); // swing forward / back about the shoulder
+      P.multiply(this._mQ.makeRotationX(-side * 0.8)); // splay outwards
+      P.setPosition(0, 0.58, side * 0.37);
+      M.multiplyMatrices(G, P);
+      mesh.setMatrixAt(slot, M);
+    };
+    arm(this.parts.armL, -1);
+    arm(this.parts.armR, 1);
     this.pawnDirty = true;
   }
 
@@ -585,6 +627,8 @@ export class TerminalStage {
     const c = this._colorOf(colorName);
     this.parts.body.setColorAt(slot, c);
     this.parts.head.setColorAt(slot, c);
+    this.parts.armL.setColorAt(slot, c);
+    this.parts.armR.setColorAt(slot, c);
     Object.values(this.parts).forEach((m) => { if (m.instanceColor) m.instanceColor.needsUpdate = true; });
   }
 
@@ -596,31 +640,45 @@ export class TerminalStage {
     this.pawnDirty = true;
   }
 
-  /** World position of slot k (0 = front) of a lane: rows of four, one passenger per track, snake order so neighbours stay adjacent. */
-  _slot(lane, k) {
-    const row = Math.floor(k / QW);
-    const c = k - row * QW;
-    const track = row % 2 ? QW - 1 - c : c;
-    const ln = this.L.lanes[lane];
-    const d = Math.min(0.3 + row * ALONG, ln.len);
-    const { cum } = ln;
-    let lo = 1; let hi = cum.length - 1;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
-    const span = cum[lo] - cum[lo - 1] || 1;
-    const f = Math.min(1, Math.max(0, (d - cum[lo - 1]) / span));
-    const a = ln.tracks[track][lo - 1]; const b = ln.tracks[track][lo];
-    const m0 = ln.pts[lo - 1]; const m1 = ln.pts[lo];
-    return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, yaw: heading(m0[0] - m1[0], m0[1] - m1[1]) };
+  /** Arc position of circle seat j on its own track (rows are `tp` apart, so the spacing is equal all round). */
+  _seatS(j) {
+    const { ring } = this.L;
+    const sv = ring.seats[j];
+    // same angle on every track: rows of four stay together on one radial line while the circle turns (flow = distance on the
+    // middle track)
+    return ringArc(ring, sv.t, 0.44 + this.flow / ring.flowLen - sv.i / ring.rows);
   }
 
-  slotXZ(lane, k) {
+  _seatPose(j) {
+    return ringPose(this.L.ring, this.L.ring.seats[j].t, this._seatS(j), this._pp);
+  }
+
+  /** Signed distance of seat j to the gate (positive = still to ride, negative = already past it). */
+  _gateSigned(j) {
+    const T = this.L.ring.tlen[this.L.ring.seats[j].t];
+    return mod(T / 2 - this._seatS(j) + T / 2, T) - T / 2;
+  }
+
+  /** Ride distance until the passenger in seat j can leave at the gate: <= 0 means it may leave now. */
+  _toGate(j) {
+    const sg = this._gateSigned(j);
+    return sg >= -GATE_W ? sg : sg + this.L.ring.tlen[this.L.ring.seats[j].t];
+  }
+
+  /** World position / facing of queue place k (0 = front) in arm `a`; k may be fractional while the queue shuffles forward. */
+  _armXZ(a, k) {
+    const { crowd, cs } = this.L;
     const kk = Math.max(0, k);
     const i0 = Math.floor(kk);
     const f = kk - i0;
-    const a = this._slot(lane, i0);
-    if (f < 1e-3) return a;
-    const b = this._slot(lane, i0 + 1);
-    return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f, yaw: a.yaw };
+    const p = slotOf(crowd, cs, a, i0, QW);
+    const o = { x: p.x, z: p.z, yaw: heading(p.dx, p.dz) };
+    if (f > 1e-3) {
+      const b = slotOf(crowd, cs, a, i0 + 1, QW);
+      o.x += (b.x - p.x) * f;
+      o.z += (b.z - p.z) * f;
+    }
+    return o;
   }
 
   // ------------------------------------------------------------------ positions
@@ -738,46 +796,48 @@ export class TerminalStage {
     this.resetQueue(state.queue, state.qp);
   }
 
-  /** (Re)builds the visible crowd from `queue` starting at passenger `qp`. Colour runs alternate between the two lanes. */
+  /** (Re)builds the crowd from `queue` starting at passenger `qp`: the circle is filled first, then the left arm, then the right arm. */
   resetQueue(queue, qp, pop = false) {
     this._hideAll();
     this.q = queue;
     this.qNext = qp;
-    const n = queue.length;
-    this.laneOf = new Int8Array(n);
-    this.rankOf = new Int32Array(n);
-    this.laneList = [[], []];
-    let lane = 0;
-    for (let i = 0; i < n; i++) {
-      if (i > 0 && queue[i] !== queue[i - 1]) lane ^= 1;
-      this.laneOf[i] = lane;
-      this.rankOf[i] = this.laneList[lane].length;
-      this.laneList[lane].push(i);
+    this.spawnIdx = qp;
+    const { ring } = this.L;
+    if (this.flow == null) this.flow = 0;
+    this.vFlow = IDLE_V;
+    this.holdUntil = 0;
+    for (let j = 0; j < this.slots.length && this.spawnIdx < queue.length; j++) {
+      const rec = this._spawn(this.spawnIdx, pop);
+      if (!rec) break;
+      this.spawnIdx++;
+      rec.j = j;
+      this.slots[j] = rec;
+      this.ringList.push(rec);
     }
-    this.laneHead = [0, 0];
-    for (let i = 0; i < qp; i++) this.laneHead[this.laneOf[i]]++;
-    this.laneNext = [this.laneHead[0], this.laneHead[1]];
-    this._topUp(0, pop);
-    this._topUp(1, pop);
+    this.arms.forEach((_, a) => this._fillArm(a, pop));
   }
 
-  _topUp(lane, pop) {
-    const list = this.laneList[lane];
-    while (this.laneNext[lane] < list.length && this.laneNext[lane] - this.laneHead[lane] < this.L.visLane) {
-      this._spawn(list[this.laneNext[lane]], pop);
-      this.laneNext[lane]++;
+  /** Arm passengers come from the pool in queue order; only the last arm is refilled once play has started. */
+  _fillArm(a, pop) {
+    const arm = this.arms[a];
+    const cap = this.L.ring.armRows[a] * QW;
+    while (arm.list.length < cap && this.spawnIdx < this.q.length) {
+      const rec = this._spawn(this.spawnIdx, pop);
+      if (!rec) break;
+      this.spawnIdx++;
+      rec.a = a;
+      rec.d = arm.list.length;
+      arm.list.push(rec);
     }
+    arm.list.forEach((r, i) => { r.target = i; });
   }
 
   _spawn(idx, pop) {
-    if (idx >= this.q.length || this.qrec.has(idx)) return null;
     const slot = this.free.pop();
     if (slot === undefined) return null;
-    const lane = this.laneOf[idx];
-    const rel = this.rankOf[idx] - this.laneHead[lane];
-    const rec = { idx, slot, lane, d: rel, target: rel, seed: idx * 7, s: pop ? 0.01 : 1, born: pop ? this.t : -9, phase: idx };
-    this._paint(slot, this.q[idx]);
-    this.qrec.set(idx, rec);
+    const color = this.q[idx];
+    const rec = { idx, slot, color, d: 0, target: 0, j: -1, a: -1, claimed: false, merging: false, seed: idx * 7, s: pop ? 0.01 : 1, born: pop ? this.t : -9, phase: idx };
+    this._paint(slot, color);
     return rec;
   }
 
@@ -886,32 +946,94 @@ export class TerminalStage {
     return ok;
   }
 
-  /** The front passenger runs to the vehicle's door, jumps in; resolves true when inside. */
+  /**
+   * Calls a passenger of the next colour to a vehicle. The circle speeds up until that passenger reaches the gate; then it runs
+   * out and jumps in. If the colour is still waiting in an arm the call waits until it has stepped onto the circle.
+   * Resolves true once the passenger is inside.
+   */
   boardOne(busIdx, bay, seat = 0) {
-    const idx = this.qNext++;
-    const rec = this.qrec.get(idx);
-    this.qrec.delete(idx);
-    const lane = this.laneOf[idx];
-    this.laneHead[lane]++;
-    this.qrec.forEach((r) => { if (r.lane === lane) r.target = this.rankOf[r.idx] - this.laneHead[lane]; });
-    this._topUp(lane, true);
+    const color = this.q[this.qNext++];
+    const left = this.ringList.filter((r) => !r.claimed).length + this.arms[0].list.length + this.arms[1].list.length + (this.q.length - this.spawnIdx);
+    if (left <= 0 || !color) { this._squash(this.buses[busIdx].obj.group); return Promise.resolve(true); }
+    return new Promise((res) => { this.claims.push({ rec: null, color, busIdx, bay, seat, res }); this._assign(); });
+  }
+
+  /** Gives waiting calls (in order) the passenger of their colour that is nearest the gate. */
+  _assign() {
+    for (const c of this.claims) {
+      if (c.rec) continue;
+      let best = null;
+      let bestKey = Infinity;
+      for (const r of this.ringList) {
+        if (r.claimed) continue;
+        if (r.color !== c.color) break; // end of the front colour run
+        if (r.merging) continue;
+        const tg = this._toGate(r.j);
+        const key = (tg <= 0 ? -tg * 0.5 : tg) - this.L.ring.seats[r.j].t * 1e-3; // nearest to the gate, outer track first
+        if (key < bestKey) { bestKey = key; best = r; }
+      }
+      if (!best) return; // keep the order: later calls wait too
+      best.claimed = true;
+      c.rec = best;
+    }
+  }
+
+  /** Arm passengers step onto the circle as empty seats pass their entry (left arm first, then the right one). */
+  _feedCircle() {
+    const { ring } = this.L;
+    const a = this.arms[0].list.length ? 0 : this.arms[1].list.length ? 1 : -1;
+    if (a < 0) return;
+    const arm = this.arms[a];
+    const ball = arm.list[0];
+    if (ball.s < 1) return;
+    const ahead = this.vFlow * MERGE_T;
+    let best = -1;
+    let bestKey = Infinity;
+    for (let j = 0; j < this.slots.length; j++) {
+      if (this.slots[j]) continue;
+      const t = ring.seats[j].t;
+      const dist = mod(ring.entries[a][t] - this._seatS(j), ring.tlen[t]); // how far this seat still has to ride to pass the entry
+      const aheadT = (ahead * ring.tlen[t]) / ring.flowLen; // the same angle on every track
+      if (dist < aheadT || dist > aheadT + ring.tp[t] * 0.9) continue;
+      const bt = Math.round(ball.d) % QW;
+      const key = Math.abs(t - (Math.floor(Math.round(ball.d) / QW) % 2 ? QW - 1 - bt : bt)) + t * 1e-3;
+      if (key < bestKey) { bestKey = key; best = j; }
+    }
+    if (best < 0) return;
+    const from = this._armXZ(a, ball.d);
+    arm.list.shift();
+    arm.list.forEach((r, i) => { r.target = i; });
+    ball.merging = true;
+    ball.j = best;
+    ball.mt = 0;
+    ball.from = from;
+    this.slots[best] = ball;
+    this.ringList.push(ball);
+    this.merging.push(ball);
+  }
+
+  /** A called passenger has reached the gate: leave the conveyor, run out through the exit gap and straight to the vehicle's door. */
+  _startRun(c) {
+    const { rec, busIdx, bay, seat } = c;
+    const i = this.ringList.indexOf(rec);
+    if (i >= 0) this.ringList.splice(i, 1);
+    const p = this._seatPose(rec.j);
+    const from = { x: p.x, z: p.z };
+    this.slots[rec.j] = null;
     const e = this.buses[busIdx];
-    if (!rec) { this._squash(e.obj.group); return Promise.resolve(true); }
-    const from = this.slotXZ(lane, rec.d);
     const nose = this.bayNose(bay);
     const side = ((seat % 4) - 1.5) * 0.2; // a row of four steps in side by side
     const door = v3(nose.x + AXX * 0.45 - AXZ * side, PAX_Y, nose.z + AXZ * 0.45 + AXX * side);
-    // run out through the exit gap, then straight to the vehicle's door
-    const pts = [v3(from.x, 0, from.z), v3(0, 0, Q_BOT + 0.1), v3(door.x, 0, door.z)];
+    const pts = [v3(from.x, 0, from.z), v3(0, 0, ROAD_TOP + 0.15), v3(door.x, 0, door.z)];
     const l1 = pts[0].distanceTo(pts[1]);
     const l2 = pts[1].distanceTo(pts[2]);
     const run = ((l1 + l2) / 7) * 1000;
     const hop = 220;
     let phase = rec.phase;
-    return this.anim.tween({
+    this.anim.tween({
       dur: run + hop, ease: 'linear',
-      update: (p) => {
-        const t = p * (run + hop);
+      update: (pr) => {
+        const t = pr * (run + hop);
         if (t < run) {
           const sd = (t / run) * (l1 + l2);
           const a = sd < l1 ? pts[0] : pts[1];
@@ -927,7 +1049,7 @@ export class TerminalStage {
     }).then((ok) => {
       this._release(rec.slot);
       if (ok) this._squash(e.obj.group); // little bounce runs on its own: the vehicle may leave the same instant
-      return !!ok;
+      c.res(!!ok);
     });
   }
 
@@ -1031,19 +1153,59 @@ export class TerminalStage {
       this.hint.arrow.rotation.y = this.t * 2;
       e.obj.glow(0xffd31a, 0.28 + 0.22 * Math.sin(this.t * 6));
     }
-    // the queue: shuffle forward, idle bob, the front passenger hops
-    const k = Math.min(1, dt * 9);
-    this.qrec.forEach((r) => {
-      const moving = Math.abs(r.target - r.d) > 0.02;
-      if (r.target !== r.d) r.d += (r.target - r.d) * k;
+    // the circle: everybody rides clockwise; it speeds up while a called passenger is on its way to the gate
+    const ring = this.L.ring;
+    this._assign();
+    let want = IDLE_V;
+    const placed = this.claims.filter((c) => c.rec);
+    if (this.claims.length) {
+      want = this.claims.length > placed.length ? Math.max(IDLE_V, 5) : IDLE_V;
+      if (placed.length) {
+        const near = Math.min(...placed.map((c) => this._toGate(c.rec.j)));
+        want = Math.min(BOOST_V, Math.max(CRAWL_V, near * 5, want > IDLE_V ? want : 0));
+      }
+      this.holdUntil = this.t + 0.55;
+    } else if (this.t < this.holdUntil) want = CRAWL_V;
+    this.vFlow += (want - this.vFlow) * Math.min(1, dt * (want > this.vFlow ? 6 : 9));
+    const adv = this.vFlow * dt;
+    const arrived = placed.filter((c) => !c.rec.merging && this._toGate(c.rec.j) <= adv + 1e-4);
+    this.flow += adv;
+    if (arrived.length) {
+      this.claims = this.claims.filter((c) => !arrived.includes(c));
+      arrived.forEach((c) => this._startRun(c));
+    }
+    const walk = 6 + this.vFlow * 1.1;
+    this.ringList.forEach((r) => {
       if (r.s < 1) r.s = Math.min(1, (this.t - r.born) / 0.3);
-      const p = this.slotXZ(r.lane, r.d);
-      const front = r.idx === this.qNext;
-      if (moving) r.phase += dt * 16;
-      const bob = front ? Math.abs(Math.sin(this.t * 5)) * 0.09 : Math.abs(Math.sin(this.t * 2.4 + r.seed)) * 0.015;
-      const yaw = front ? heading(0, 1) : p.yaw;
-      this._pose(r.slot, p.x, PAX_Y + bob, p.z, yaw, r.phase, moving ? 1.2 : 0, Math.max(0.01, r.s));
+      r.phase += dt * walk;
+      const p = this._seatPose(r.j);
+      let x = p.x; let z = p.z; let yaw = heading(p.dx, p.dz);
+      if (r.merging) {
+        r.mt = Math.min(1, r.mt + dt / MERGE_T);
+        const e = r.mt * r.mt * (3 - 2 * r.mt);
+        x = r.from.x + (p.x - r.from.x) * e;
+        z = r.from.z + (p.z - r.from.z) * e;
+        yaw = heading(p.x - r.from.x, p.z - r.from.z) * (1 - e) + yaw * e;
+        if (r.mt >= 1) { r.merging = false; this.merging = this.merging.filter((m) => m !== r); }
+      }
+      this._pose(r.slot, x, PAX_Y + Math.abs(Math.sin(r.phase)) * 0.035, z, yaw, r.phase, 0.7, Math.max(0.0001, r.s));
     });
+    // the arms: the queue shuffles forward as the front passenger leaves
+    const k = Math.min(1, dt * 9);
+    this.arms.forEach((arm, a) => {
+      arm.list.forEach((r) => {
+        if (r.target !== r.d) r.d += (r.target - r.d) * k;
+        if (Math.abs(r.target - r.d) < 1e-3) r.d = r.target;
+        if (r.s < 1) r.s = Math.min(1, (this.t - r.born) / 0.3);
+        const moving = Math.abs(r.target - r.d) > 0.02;
+        if (moving) r.phase += dt * 16;
+        const p = this._armXZ(a, r.d);
+        const bob = Math.abs(Math.sin(this.t * 2.4 + r.seed)) * 0.015;
+        this._pose(r.slot, p.x, PAX_Y + bob, p.z, p.yaw, r.phase, moving ? 1.2 : 0, Math.max(0.0001, r.s));
+      });
+    });
+    this._feedCircle();
+    if (this.spawnIdx < this.q.length && this.arms[1].list.length < ring.armRows[1] * QW) this._fillArm(1, true); // the pool refills the last arm
     if (this.pawnDirty) {
       Object.values(this.parts).forEach((m) => { m.instanceMatrix.needsUpdate = true; });
       this.pawnDirty = false;
