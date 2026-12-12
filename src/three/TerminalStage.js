@@ -42,7 +42,7 @@ const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boa
 const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
 const BOOST_V = 14; // top conveyor speed while passengers are called to the gate
 const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
-const GATE_W = 2.0; // passengers up to this far past the gate can still be called out of the crowd
+const GATE_W = 0.25; // a row that is only this far past the gate still leaves now (otherwise it rides round again)
 const mod = (a, n) => ((a % n) + n) % n;
 
 
@@ -657,14 +657,17 @@ export class TerminalStage {
 
   /** Signed distance of seat j to the gate (positive = still to ride, negative = already past it). */
   _gateSigned(j) {
-    const T = this.L.ring.tlen[this.L.ring.seats[j].t];
-    return mod(T / 2 - this._seatS(j) + T / 2, T) - T / 2;
+    // measured on the middle track for the whole row, so the four passengers of a row reach the gate in the very same frame
+    const { ring } = this.L;
+    const T = ring.flowLen;
+    const S = mod(0.44 + this.flow / T - ring.seats[j].i / ring.rows, 1) * T;
+    return mod(T / 2 - S + T / 2, T) - T / 2;
   }
 
   /** Ride distance until the passenger in seat j can leave at the gate: <= 0 means it may leave now. */
   _toGate(j) {
     const sg = this._gateSigned(j);
-    return sg >= -GATE_W ? sg : sg + this.L.ring.tlen[this.L.ring.seats[j].t];
+    return sg >= -GATE_W ? sg : sg + this.L.ring.flowLen;
   }
 
   /** World position / facing of queue place k (0 = front) in arm `a`; k may be fractional while the queue shuffles forward. */
@@ -998,32 +1001,37 @@ export class TerminalStage {
     const a = this.arms[0].list.length ? 0 : this.arms[1].list.length ? 1 : -1;
     if (a < 0) return;
     const arm = this.arms[a];
-    const ball = arm.list[0];
-    if (ball.s < 1) return;
+    const T1 = ring.flowLen;
     const ahead = this.vFlow * MERGE_T;
-    let best = -1;
-    let bestKey = Infinity;
-    for (let j = 0; j < this.slots.length; j++) {
-      if (this.slots[j]) continue;
-      const t = ring.seats[j].t;
-      const dist = mod(ring.entries[a][t] - this._seatS(j), ring.tlen[t]); // how far this seat still has to ride to pass the entry
-      const aheadT = (ahead * ring.tlen[t]) / ring.flowLen; // the same angle on every track
-      if (dist < aheadT || dist > aheadT + ring.tp[t] * 0.9) continue;
-      const bt = Math.round(ball.d) % QW;
-      const key = Math.abs(t - (Math.floor(Math.round(ball.d) / QW) % 2 ? QW - 1 - bt : bt)) + t * 1e-3;
-      if (key < bestKey) { bestKey = key; best = j; }
+    for (let i = 0; i < ring.rows && arm.list.length; i++) {
+      const empty = [];
+      for (let t = 0; t < 4; t++) if (!this.slots[i * 4 + t]) empty.push(i * 4 + t);
+      if (!empty.length) continue;
+      // a row of the circle passes the arm's entry: the next passengers of the arm (they stand four side by side) step onto its empty
+      // seats all together, so the rows of four stay whole
+      const S = mod(0.44 + this.flow / T1 - i / ring.rows, 1) * T1;
+      const dist = mod(ring.entries[a][1] - S, T1);
+      if (dist < ahead || dist > ahead + ring.tp[1] * 0.9) continue;
+      const n = Math.min(empty.length, arm.list.length);
+      const balls = arm.list.slice(0, n);
+      if (balls.some((b) => b.s < 1)) return; // still popping in
+      for (const ball of balls) {
+        const bt = Math.round(ball.d) % QW;
+        const col = Math.floor(Math.round(ball.d) / QW) % 2 ? QW - 1 - bt : bt;
+        let bk = 0; let bd = Infinity;
+        empty.forEach((j, k) => { const d = Math.abs(ring.seats[j].t - col); if (d < bd) { bd = d; bk = k; } });
+        const j = empty.splice(bk, 1)[0];
+        ball.from = this._armXZ(a, ball.d);
+        ball.merging = true;
+        ball.j = j;
+        ball.mt = 0;
+        this.slots[j] = ball;
+        this.ringList.push(ball);
+        this.merging.push(ball);
+      }
+      arm.list.splice(0, n);
+      arm.list.forEach((r, k) => { r.target = k; });
     }
-    if (best < 0) return;
-    const from = this._armXZ(a, ball.d);
-    arm.list.shift();
-    arm.list.forEach((r, i) => { r.target = i; });
-    ball.merging = true;
-    ball.j = best;
-    ball.mt = 0;
-    ball.from = from;
-    this.slots[best] = ball;
-    this.ringList.push(ball);
-    this.merging.push(ball);
   }
 
   /** A called passenger has reached the gate: leave the conveyor, run out through the exit gap and straight to the vehicle's door. */
