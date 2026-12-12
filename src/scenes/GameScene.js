@@ -5,7 +5,7 @@ import { GAME_W, GAME_H, BOOST_COST, COLORS } from '../config.js';
 import { gm } from '../systems/GameManager.js';
 import { LevelManager } from '../systems/LevelManager.js';
 import {
-  createState, exitBus, whyBlocked, isWon, isStuck, hintMove, findFreeBay, isRevealed, isSpawned,
+  createState, remainingQueue, exitBus, whyBlocked, isWon, isStuck, hintMove, findFreeBay, isRevealed, isSpawned,
   settle, unlockVip, unlockExtra, nextLockedBay, bayOpen, shufflePassengers, shuffleColors, TOTAL_BAYS, VIP_BAY,
 } from '../systems/PuzzleValidator.js';
 import { getStage } from '../three/TerminalStage.js';
@@ -14,7 +14,7 @@ import { adManager } from '../systems/AdManager.js';
 import { UI, Fx } from '../ui/UIManager.js';
 
 const FAIL_TIPS = [
-  'Only the FRONT passenger boards. Park the vehicle whose colour matches him!',
+  'Passengers board the parked vehicle of their own colour. Park a vehicle and watch them run to it!',
   'A vehicle nobody is waiting for blocks a precious bay. Keep one bay free!',
   'Vehicles cannot drive through other vehicles. Free the one in front first.',
   'Shuffle People or Shuffle Colors can rescue a bad jam.',
@@ -299,7 +299,7 @@ export class GameScene extends Phaser.Scene {
         if (!this.alive(tk)) return { done: Promise.resolve(false) };
         const ready = this.arrive[ev.bus] || Promise.resolve(true); // passengers set off at once and hop in when the vehicle is parked
         const col = COLORS[ev.color];
-        const job = st.boardOne(ev.bus, ev.bay, ev.seat, ready).then((done) => {
+        const job = st.boardOne(ev.bus, ev.bay, ev.seat, ready, ev.color).then((done) => {
           if (!done || !this.alive(tk)) return;
           this.shownBoarded++;
           this.hud.setProgress(this.shownBoarded);
@@ -462,7 +462,7 @@ export class GameScene extends Phaser.Scene {
     const changed = shufflePassengers(this.level, this.state);
     if (!changed) { this.refund(how, BOOST_COST.pax, 'pax'); UI.toast(this, 'Queue is already ideal' + (how !== 'ad' ? ' - refunded' : '')); this.setBusy(false); return; }
     gm.audio.sfx('unlock');
-    this.stage.resetQueue(this.state.queue, this.state.qp, true);
+    this.stage.resetQueue(remainingQueue(this.state), 0, true);
     UI.toast(this, 'Passengers shuffled!');
     await this.wait(500);
     const events = settle(this.level, this.state);

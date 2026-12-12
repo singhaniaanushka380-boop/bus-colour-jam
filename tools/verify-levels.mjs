@@ -35,7 +35,7 @@ for (const raw of LEVELS) {
       // booster safety: after 1-2 plan moves, boosters must leave the level winnable
       const s = createState(level);
       for (let k = 0; k < Math.min(2, level.plan.length - 1); k++) exitBus(level, s, level.plan[k]);
-      const a = createState(level); Object.assign(a, JSON.parse(JSON.stringify({ removed: s.removed, bayBus: s.bayBus, bayFill: s.bayFill, qp: s.qp, departed: s.departed, boarded: s.boarded, vip: false })), { queue: s.queue, col: s.col });
+      const a = createState(level); Object.assign(a, JSON.parse(JSON.stringify({ removed: s.removed, bayBus: s.bayBus, bayFill: s.bayFill, qp: s.qp, departed: s.departed, boarded: s.boarded, vip: false })), { queue: s.queue, col: s.col, idx: s.idx, used: { ...s.used } });
       const b1 = shufflePassengers(level, a, rnd);
       if (solve(level, a, { maxNodes: 200000 }).solvable === false && !solve(level, a, { maxNodes: 200000 }).exhausted) problems.push(`Shuffle Passengers broke the level (changed=${b1})`);
       const c = { ...a, queue: a.queue, col: a.col, bayBus: a.bayBus.slice(), bayFill: a.bayFill.slice() };

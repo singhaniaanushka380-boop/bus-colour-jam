@@ -8,7 +8,7 @@ import {
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
 import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
-import { isSpawned, isRevealed, bayOpen, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
+import { isSpawned, isRevealed, bayOpen, remainingQueue, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
 export const LIGHT = {
@@ -198,6 +198,7 @@ export class TerminalStage {
     this._pp = { x: 0, z: 0, dx: 1, dz: 0, s: 1 };
     this.q = [];
     this.qNext = 0;
+    this.gone = new Set();
     this.hitList = [];
     this.hint = null;
     this.designH = GAME_H; // height of the design space (GameScene makes it taller on tall phones)
@@ -793,7 +794,7 @@ export class TerminalStage {
     });
     this.bayFrames.forEach((m, k) => this._bayLook(k, state));
     this.vipCover.visible = !state.vip;
-    this.resetQueue(state.queue, state.qp);
+    this.resetQueue(remainingQueue(state), 0);
   }
 
   /** (Re)builds the crowd from `queue` starting at passenger `qp`: the circle is filled first, then the left arm, then the right arm. */
@@ -802,6 +803,7 @@ export class TerminalStage {
     this.q = queue;
     this.qNext = qp;
     this.spawnIdx = qp;
+    this.gone = new Set(); // hidden-pool passengers that already left (they must not be spawned again)
     const { ring } = this.L;
     if (this.flow == null) this.flow = 0;
     this.vFlow = IDLE_V;
@@ -821,7 +823,9 @@ export class TerminalStage {
   _fillArm(a, pop) {
     const arm = this.arms[a];
     const cap = this.L.ring.armRows[a] * QW;
-    while (arm.list.length < cap && this.spawnIdx < this.q.length) {
+    for (;;) {
+      while (this.spawnIdx < this.q.length && this.gone.has(this.spawnIdx)) this.spawnIdx++;
+      if (arm.list.length >= cap || this.spawnIdx >= this.q.length) break;
       const rec = this._spawn(this.spawnIdx, pop);
       if (!rec) break;
       this.spawnIdx++;
@@ -951,31 +955,55 @@ export class TerminalStage {
    * out and jumps in. If the colour is still waiting in an arm the call waits until it has stepped onto the circle.
    * Resolves true once the passenger is inside.
    */
-  boardOne(busIdx, bay, seat = 0, ready = null) {
-    const color = this.q[this.qNext++];
-    const left = this.ringList.filter((r) => !r.claimed).length + this.arms[0].list.length + this.arms[1].list.length + (this.q.length - this.spawnIdx);
-    if (left <= 0 || !color) { this._squash(this.buses[busIdx].obj.group); return Promise.resolve(true); }
+  boardOne(busIdx, bay, seat = 0, ready = null, colour = null) {
+    const color = colour ?? this.q[this.qNext++]; // free boarding: the vehicle names the colour it wants
+    if (!color) { this._squash(this.buses[busIdx].obj.group); return Promise.resolve(true); }
     return new Promise((res) => { this.claims.push({ rec: null, color, busIdx, bay, seat, res, ready }); this._assign(); });
   }
 
-  /** Gives waiting calls (in order) the passenger of their colour that is nearest the gate. */
+  /** Index of the next passenger in the hidden pool that is not on screen yet (skips those that already left). */
+  _nextHidden(color) {
+    for (let k = this.spawnIdx; k < this.q.length; k++) if (this.q[k] === color && !this.gone.has(k)) return k;
+    return -1;
+  }
+
+  /** Gives every waiting call a passenger of its colour from anywhere in the crowd: the one on the circle that is nearest the
+   *  gate; if none is on the circle, the front-most of that colour in the arms (or the hidden pool) walks straight out. */
   _assign() {
+    const direct = [];
     for (const c of this.claims) {
       if (c.rec) continue;
       let best = null;
       let bestKey = Infinity;
       for (const r of this.ringList) {
-        if (r.claimed) continue;
-        if (r.color !== c.color) break; // end of the front colour run
-        if (r.merging) continue;
+        if (r.claimed || r.merging || r.color !== c.color) continue;
         const tg = this._toGate(r.j);
         const key = (tg <= 0 ? -tg * 0.5 : tg) - this.L.ring.seats[r.j].t * 1e-3; // nearest to the gate, outer track first
         if (key < bestKey) { bestKey = key; best = r; }
       }
-      if (!best) return; // keep the order: later calls wait too
-      best.claimed = true;
-      c.rec = best;
+      if (best) { best.claimed = true; c.rec = best; continue; }
+      let rec = null; let from = null;
+      for (let a = 0; a < 2 && !rec; a++) {
+        const arm = this.arms[a];
+        const k = arm.list.findIndex((r) => r.color === c.color && !r.claimed);
+        if (k < 0) continue;
+        rec = arm.list[k];
+        from = this._armXZ(a, rec.d);
+        arm.list.splice(k, 1);
+        arm.list.forEach((r, n) => { r.target = n; });
+      }
+      if (!rec) {
+        const h = this._nextHidden(c.color);
+        if (h >= 0) {
+          rec = this._spawn(h, true);
+          if (rec) { this.gone.add(h); from = this._armXZ(1, this.arms[1].list.length); }
+        }
+      }
+      if (rec) { rec.claimed = true; c.rec = rec; direct.push([c, from]); } else c.nobody = true;
     }
+    for (const [c, from] of direct) { this.claims = this.claims.filter((x) => x !== c); this._startRun(c, from); }
+    const none = this.claims.filter((c) => c.nobody && !c.rec);
+    if (none.length) { this.claims = this.claims.filter((c) => !none.includes(c)); none.forEach((c) => c.res(true)); }
   }
 
   /** Arm passengers step onto the circle as empty seats pass their entry (left arm first, then the right one). */
@@ -1013,13 +1041,18 @@ export class TerminalStage {
   }
 
   /** A called passenger has reached the gate: leave the conveyor, run out through the exit gap and straight to the vehicle's door. */
-  _startRun(c) {
+  _startRun(c, start = null) {
     const { rec, busIdx, bay, seat } = c;
-    const i = this.ringList.indexOf(rec);
-    if (i >= 0) this.ringList.splice(i, 1);
-    const p = this._seatPose(rec.j);
-    const from = { x: p.x, z: p.z };
-    this.slots[rec.j] = null;
+    let from;
+    if (start) {
+      from = { x: start.x, z: start.z }; // a passenger from an arm / the pool walks straight out
+    } else {
+      const i = this.ringList.indexOf(rec);
+      if (i >= 0) this.ringList.splice(i, 1);
+      const p = this._seatPose(rec.j);
+      from = { x: p.x, z: p.z };
+      this.slots[rec.j] = null;
+    }
     const e = this.buses[busIdx];
     const nose = this.bayNose(bay);
     const side = ((seat % 4) - 1.5) * 0.2; // a row of four steps in side by side
