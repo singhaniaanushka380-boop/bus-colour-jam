@@ -40,7 +40,7 @@ const PAX_Y = 0.04;
 const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
 const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
 const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
-const BOOST_V = 10; // top conveyor speed while passengers are called to the gate
+const BOOST_V = 14; // top conveyor speed while passengers are called to the gate
 const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
 const GATE_W = 2.0; // passengers up to this far past the gate can still be called out of the crowd
 const mod = (a, n) => ((a % n) + n) % n;
@@ -951,11 +951,11 @@ export class TerminalStage {
    * out and jumps in. If the colour is still waiting in an arm the call waits until it has stepped onto the circle.
    * Resolves true once the passenger is inside.
    */
-  boardOne(busIdx, bay, seat = 0) {
+  boardOne(busIdx, bay, seat = 0, ready = null) {
     const color = this.q[this.qNext++];
     const left = this.ringList.filter((r) => !r.claimed).length + this.arms[0].list.length + this.arms[1].list.length + (this.q.length - this.spawnIdx);
     if (left <= 0 || !color) { this._squash(this.buses[busIdx].obj.group); return Promise.resolve(true); }
-    return new Promise((res) => { this.claims.push({ rec: null, color, busIdx, bay, seat, res }); this._assign(); });
+    return new Promise((res) => { this.claims.push({ rec: null, color, busIdx, bay, seat, res, ready }); this._assign(); });
   }
 
   /** Gives waiting calls (in order) the passenger of their colour that is nearest the gate. */
@@ -1027,25 +1027,26 @@ export class TerminalStage {
     const pts = [v3(from.x, 0, from.z), v3(0, 0, ROAD_TOP + 0.15), v3(door.x, 0, door.z)];
     const l1 = pts[0].distanceTo(pts[1]);
     const l2 = pts[1].distanceTo(pts[2]);
-    const run = ((l1 + l2) / 7) * 1000;
+    const run = ((l1 + l2) / 10) * 1000;
     const hop = 220;
     let phase = rec.phase;
+    // the passenger runs to the vehicle's door at once (even while the vehicle is still driving into its bay), then hops in as soon as it is parked
     this.anim.tween({
-      dur: run + hop, ease: 'linear',
+      dur: run, ease: 'linear',
       update: (pr) => {
-        const t = pr * (run + hop);
-        if (t < run) {
-          const sd = (t / run) * (l1 + l2);
-          const a = sd < l1 ? pts[0] : pts[1];
-          const b = sd < l1 ? pts[1] : pts[2];
-          const u = sd < l1 ? sd / l1 : (sd - l1) / l2;
-          phase += 0.9;
-          this._pose(rec.slot, a.x + (b.x - a.x) * u, PAX_Y + Math.abs(Math.sin(phase)) * 0.08, a.z + (b.z - a.z) * u, heading(b.x - a.x, b.z - a.z), phase, 1.4, 1);
-        } else {
-          const u = (t - run) / hop;
-          this._pose(rec.slot, door.x + (nose.x - AXX * 0.1 - door.x) * u, PAX_Y + Math.sin(u * PI) * 0.55 + u * 0.3, door.z + (nose.z - AXZ * 0.1 - door.z) * u, heading(AXX, AXZ), 0, 0, 1 - u * 0.85);
-        }
+        const sd = pr * (l1 + l2);
+        const a = sd < l1 ? pts[0] : pts[1];
+        const b = sd < l1 ? pts[1] : pts[2];
+        const u = sd < l1 ? sd / l1 : (sd - l1) / l2;
+        phase += 0.9;
+        this._pose(rec.slot, a.x + (b.x - a.x) * u, PAX_Y + Math.abs(Math.sin(phase)) * 0.08, a.z + (b.z - a.z) * u, heading(b.x - a.x, b.z - a.z), phase, 1.4, 1);
       },
+    }).then((ok) => (ok ? Promise.resolve(c.ready || true) : false)).then((ok) => {
+      if (!ok) return false;
+      return this.anim.tween({
+        dur: hop, ease: 'linear',
+        update: (u) => this._pose(rec.slot, door.x + (nose.x - AXX * 0.1 - door.x) * u, PAX_Y + Math.sin(u * PI) * 0.55 + u * 0.3, door.z + (nose.z - AXZ * 0.1 - door.z) * u, heading(AXX, AXZ), 0, 0, 1 - u * 0.85),
+      });
     }).then((ok) => {
       this._release(rec.slot);
       if (ok) this._squash(e.obj.group); // little bounce runs on its own: the vehicle may leave the same instant
@@ -1164,7 +1165,7 @@ export class TerminalStage {
         const near = Math.min(...placed.map((c) => this._toGate(c.rec.j)));
         want = Math.min(BOOST_V, Math.max(CRAWL_V, near * 5, want > IDLE_V ? want : 0));
       }
-      this.holdUntil = this.t + 0.55;
+      this.holdUntil = this.t + 0.3;
     } else if (this.t < this.holdUntil) want = CRAWL_V;
     this.vFlow += (want - this.vFlow) * Math.min(1, dt * (want > this.vFlow ? 6 : 9));
     const adv = this.vFlow * dt;

@@ -296,10 +296,10 @@ export class GameScene extends Phaser.Scene {
       if (ev.type === 'park') {
         jobs.push((this.arrive[ev.bus] || Promise.resolve(true)).then(() => this.after[ev.bus]));
       } else if (ev.type === 'board') {
-        const ok = await (this.arrive[ev.bus] || Promise.resolve(true)); // passengers start once the vehicle is in its bay
-        if (!ok || !this.alive(tk)) return { done: Promise.resolve(false) };
+        if (!this.alive(tk)) return { done: Promise.resolve(false) };
+        const ready = this.arrive[ev.bus] || Promise.resolve(true); // passengers set off at once and hop in when the vehicle is parked
         const col = COLORS[ev.color];
-        const job = st.boardOne(ev.bus, ev.bay, ev.seat).then((done) => {
+        const job = st.boardOne(ev.bus, ev.bay, ev.seat, ready).then((done) => {
           if (!done || !this.alive(tk)) return;
           this.shownBoarded++;
           this.hud.setProgress(this.shownBoarded);
@@ -312,7 +312,7 @@ export class GameScene extends Phaser.Scene {
         if (!boards.has(ev.bus)) boards.set(ev.bus, []);
         boards.get(ev.bus).push(job);
         jobs.push(job);
-        await this.wait(ev.seat % 4 === 3 ? 230 : 35); // passengers go in rows of four
+        await this.wait(ev.seat % 4 === 3 ? 120 : 25); // passengers go in rows of four
       } else if (ev.type === 'depart') {
         // the vehicle is full: it pulls out at once, the moment its last passenger is inside
         jobs.push(Promise.all(boards.get(ev.bus) || []).then(() => this.departNow(ev, tk)));
