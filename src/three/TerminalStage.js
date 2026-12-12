@@ -965,6 +965,7 @@ export class TerminalStage {
   /** Gives every waiting call the passenger it is meant for: the front-most of its colour, who is standing on the circle. Arms never
    *  send anybody out; if that passenger is still stepping onto the circle the call waits for him. */
   _assign() {
+    const go = [];
     for (const c of this.claims) {
       if (c.rec) continue;
       let best = null;
@@ -981,7 +982,11 @@ export class TerminalStage {
       if (best.merging) continue; // stepping onto the circle right now
       best.claimed = true;
       c.rec = best;
+      go.push(c);
     }
+    // everybody called for one vehicle breaks out of the circle at the same moment, from where he stands
+    if (go.length) this.claims = this.claims.filter((c) => !go.includes(c));
+    go.forEach((c) => this._startRun(c));
     const none = this.claims.filter((c) => c.nobody && !c.rec);
     if (none.length) { this.claims = this.claims.filter((c) => !none.includes(c)); none.forEach((c) => c.res(true)); }
   }
