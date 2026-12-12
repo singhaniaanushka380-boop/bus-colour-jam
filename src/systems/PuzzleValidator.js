@@ -40,7 +40,10 @@ export function cloneState(s) {
 }
 
 export const bayOpen = (state, i) => i < BAYS || (i === VIP_BAY ? !!state.vip : i - VIP_BAY - 1 < (state.extra || 0));
-export const findFreeBay = (state) => {
+/** Lowest free bay. `avoid` (bit mask) = bays whose last vehicle is still pulling out on screen: used only if nothing else is free,
+ *  so a tapped vehicle never waits for a bay that is visually busy while another one is really empty. */
+export const findFreeBay = (state, avoid = 0) => {
+  for (let i = 0; i < TOTAL_BAYS; i++) if (bayOpen(state, i) && state.bayBus[i] < 0 && !((avoid >> i) & 1)) return i;
   for (let i = 0; i < TOTAL_BAYS; i++) if (bayOpen(state, i) && state.bayBus[i] < 0) return i;
   return -1;
 };
@@ -116,10 +119,10 @@ export function settle(level, state) {
 }
 
 /** Sends vehicle `i` out of the grid. Returns { ok, reason?, events } and mutates state when ok. */
-export function exitBus(level, state, i) {
+export function exitBus(level, state, i, avoid = 0) {
   const why = whyBlocked(level, state, i);
   if (why) return { ok: false, ...why, events: [] };
-  const bay = findFreeBay(state);
+  const bay = findFreeBay(state, avoid);
   state.removed |= 1 << i;
   state.bayBus[bay] = i;
   state.bayFill[bay] = 0;

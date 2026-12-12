@@ -200,6 +200,7 @@ export class GameScene extends Phaser.Scene {
     this.arrive = {};
     this.after = {};
     this.bayFree = Array.from({ length: TOTAL_BAYS }, () => Promise.resolve());
+    this.held = new Array(TOTAL_BAYS).fill(0); // bays whose vehicle is still boarding / pulling out (animation side)
     this.animQ = Promise.resolve();
     this.inflight = 0;
     this.idleWaiters = [];
@@ -210,11 +211,17 @@ export class GameScene extends Phaser.Scene {
     return this.inflight === 0 ? Promise.resolve() : new Promise((res) => this.idleWaiters.push(res));
   }
 
+  heldMask() {
+    let m = 0;
+    for (let k = 0; k < this.held.length; k++) if (this.held[k] > 0) m |= 1 << k;
+    return m;
+  }
+
   doMove(i) {
     const tk = this.token;
     this.stage.setHint(null);
     this.moveCount++;
-    const res = exitBus(this.level, this.state, i);
+    const res = exitBus(this.level, this.state, i, this.heldMask());
     return this.launch(res.events, tk); // resolves when the animation is over (callers normally do not wait)
   }
 
@@ -247,6 +254,8 @@ export class GameScene extends Phaser.Scene {
       } else if (ev.type === 'depart') {
         ev.free = {};
         this.bayFree[ev.bay] = new Promise((res) => { ev.free.resolve = res; });
+        this.held[ev.bay]++;
+        this.bayFree[ev.bay].then(() => { this.held[ev.bay]--; });
       }
     }
     const slot = this.animQ.then(() => this.dispatch(events, tk));
