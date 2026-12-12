@@ -14,7 +14,7 @@ import { adManager } from '../systems/AdManager.js';
 import { UI, Fx } from '../ui/UIManager.js';
 
 const FAIL_TIPS = [
-  'Passengers board the parked vehicle of their own colour. Park a vehicle and watch them run to it!',
+  'Passengers standing on the circle board the parked vehicle of their own colour. Park one and watch them run to it!',
   'A vehicle nobody is waiting for blocks a precious bay. Keep one bay free!',
   'Vehicles cannot drive through other vehicles. Free the one in front first.',
   'Shuffle People or Shuffle Colors can rescue a bad jam.',

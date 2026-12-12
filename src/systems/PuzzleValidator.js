@@ -4,9 +4,9 @@
 //  1. Tap a vehicle: it drives straight ahead (the way its roof arrow points) out of the grid. Every cell ahead
 //     must be free of other vehicles, otherwise it bumps.
 //  2. It then parks in a free ACTIVE BAY (4 bays; a 5th VIP bay can be unlocked). No free bay = it cannot leave.
-//  3. FREE BOARDING: a parked vehicle takes passengers of exactly its colour from anywhere in the crowd, not only the front.
-//     When several parked vehicles could board, the one whose colour stands nearest the front of the queue goes first.
-//     Passengers keep boarding immediately (chain reaction) until nobody can.
+//  3. Passengers standing ON THE CIRCLE (the first RING_SEATS passengers of the queue; the arms wait behind it) board a parked
+//     vehicle of exactly their colour, wherever they stand on the circle. When several parked vehicles could board, the one
+//     whose colour stands nearest the front of the queue goes first. Passengers keep boarding immediately (chain reaction).
 //  4. A vehicle with every seat taken departs and frees its bay.
 //  5. Win: every vehicle has departed. Lose ("Out of Space"): no vehicle can leave and nobody can board.
 //  Tunnels: a vehicle waiting in a garage drives out when the vehicle in front of it has left.
@@ -23,6 +23,15 @@ export function indexQueue(queue) {
   const idx = {};
   for (let i = 0; i < queue.length; i++) (idx[queue[i]] || (idx[queue[i]] = [])).push(i);
   return idx;
+}
+export const RING_SEATS = 136; // seats on the circle (rows x 4 tracks, see crowdLayout.buildRing; the stage warns if it differs)
+const lowerBound = (arr, x) => { let lo = 0; let hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < x) lo = m + 1; else hi = m; } return lo; };
+/** Place (0 = front) of the next passenger of colour c among everybody still waiting. */
+function placeOf(state, c) {
+  const p = state.idx[c][state.used[c] || 0];
+  let before = p;
+  for (const d of Object.keys(state.idx)) before -= Math.min(state.used[d] || 0, lowerBound(state.idx[d], p));
+  return before;
 }
 const remainingOf = (state, c) => (state.idx[c] ? state.idx[c].length : 0) - (state.used[c] || 0);
 
@@ -128,7 +137,7 @@ export function settle(level, state) {
       const bi = state.bayBus[bay];
       if (bi < 0 || state.bayFill[bay] >= level.buses[bi].seats) continue;
       const c = state.col[bi];
-      if (remainingOf(state, c) <= 0) continue;
+      if (remainingOf(state, c) <= 0 || placeOf(state, c) >= RING_SEATS) continue; // not on the circle yet
       const rank = state.idx[c][state.used[c] || 0]; // where the next passenger of this colour stands in the queue
       if (best < 0 || rank < bestRank || (rank === bestRank && (state.bayFill[bay] > state.bayFill[best] || (state.bayFill[bay] === state.bayFill[best] && bi < state.bayBus[best])))) { best = bay; bestRank = rank; }
     }

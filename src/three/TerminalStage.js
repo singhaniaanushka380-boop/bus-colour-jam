@@ -8,7 +8,7 @@ import {
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
 import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
-import { isSpawned, isRevealed, bayOpen, remainingQueue, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
+import { isSpawned, isRevealed, bayOpen, remainingQueue, RING_SEATS, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
 export const LIGHT = {
@@ -421,6 +421,7 @@ export class TerminalStage {
     const crowd = buildCrowd(cs, Q_BOT);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);
+    if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
     this.L = {
       w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
@@ -961,49 +962,34 @@ export class TerminalStage {
     return new Promise((res) => { this.claims.push({ rec: null, color, busIdx, bay, seat, res, ready }); this._assign(); });
   }
 
-  /** Index of the next passenger in the hidden pool that is not on screen yet (skips those that already left). */
-  _nextHidden(color) {
-    for (let k = this.spawnIdx; k < this.q.length; k++) if (this.q[k] === color && !this.gone.has(k)) return k;
-    return -1;
-  }
-
-  /** Gives every waiting call a passenger of its colour from anywhere in the crowd: the one on the circle that is nearest the
-   *  gate; if none is on the circle, the front-most of that colour in the arms (or the hidden pool) walks straight out. */
+  /** Gives every waiting call the passenger it is meant for: the front-most of its colour, who is standing on the circle. Arms never
+   *  send anybody out; if that passenger is still stepping onto the circle the call waits for him. */
   _assign() {
-    const direct = [];
     for (const c of this.claims) {
       if (c.rec) continue;
       let best = null;
-      let bestKey = Infinity;
       for (const r of this.ringList) {
-        if (r.claimed || r.merging || r.color !== c.color) continue;
-        const tg = this._toGate(r.j);
-        const key = (tg <= 0 ? -tg * 0.5 : tg) - this.L.ring.seats[r.j].t * 1e-3; // nearest to the gate, outer track first
-        if (key < bestKey) { bestKey = key; best = r; }
+        if (r.claimed || r.color !== c.color) continue;
+        if (!best || r.idx < best.idx) best = r;
       }
-      if (best) { best.claimed = true; c.rec = best; continue; }
-      let rec = null; let from = null;
-      for (let a = 0; a < 2 && !rec; a++) {
-        const arm = this.arms[a];
-        const k = arm.list.findIndex((r) => r.color === c.color && !r.claimed);
-        if (k < 0) continue;
-        rec = arm.list[k];
-        from = this._armXZ(a, rec.d);
-        arm.list.splice(k, 1);
-        arm.list.forEach((r, n) => { r.target = n; });
+      if (!best) {
+        // still in an arm: wait. (Nobody of that colour anywhere = nothing to wait for.)
+        const there = this.arms.some((a) => a.list.some((r) => r.color === c.color)) || this._nextHidden(c.color) >= 0;
+        if (!there) c.nobody = true;
+        continue;
       }
-      if (!rec) {
-        const h = this._nextHidden(c.color);
-        if (h >= 0) {
-          rec = this._spawn(h, true);
-          if (rec) { this.gone.add(h); from = this._armXZ(1, this.arms[1].list.length); }
-        }
-      }
-      if (rec) { rec.claimed = true; c.rec = rec; direct.push([c, from]); } else c.nobody = true;
+      if (best.merging) continue; // stepping onto the circle right now
+      best.claimed = true;
+      c.rec = best;
     }
-    for (const [c, from] of direct) { this.claims = this.claims.filter((x) => x !== c); this._startRun(c, from); }
     const none = this.claims.filter((c) => c.nobody && !c.rec);
     if (none.length) { this.claims = this.claims.filter((c) => !none.includes(c)); none.forEach((c) => c.res(true)); }
+  }
+
+  /** Index of the next passenger in the hidden pool (not on screen yet) with this colour, or -1. */
+  _nextHidden(color) {
+    for (let k = this.spawnIdx; k < this.q.length; k++) if (this.q[k] === color) return k;
+    return -1;
   }
 
   /** Arm passengers step onto the circle as empty seats pass their entry (left arm first, then the right one). */
