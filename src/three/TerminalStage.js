@@ -911,7 +911,7 @@ export class TerminalStage {
     this._clearHint();
     const pts = this._routeToBay(i, bay);
     const ps = this.parkScale(this.level.buses[i].len);
-    const ok = await this._follow(e.obj.group, pts, 8, 'sine', ps);
+    const ok = await this._follow(e.obj.group, pts, 12, 'out', ps); // fast from the first frame (no slow ease-in): the tapped vehicle leaves at once
     if (ok) { e.obj.group.rotation.y = PI / 2 + TILT; e.obj.group.userData.ps = ps; }
     return ok;
   }
