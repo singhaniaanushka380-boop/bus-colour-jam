@@ -22,7 +22,7 @@ export class HUD {
     this.pause = keep(UI.iconButton(scene, 44, 46, 56, 'pause', { color: 0xff9a3c, round: true, onClick: handlers.onPause }).setDepth(depth));
 
     const badge = keep(scene.add.container(GAME_W / 2, 46).setDepth(depth));
-    const inner = level.challenge ? 0x6a35c9 : 0x1b2a52;
+    const inner = level.challenge ? 0x6a35c9 : level.kind === 'super' || level.kind === 'ad' ? 0x8a1f33 : level.kind === 'hard' ? 0x8a4310 : 0x1b2a52;
     const g = scene.add.graphics();
     g.fillStyle(0x000000, 0.25).fillRoundedRect(-108, -22, 216, 54, 27);
     g.fillStyle(0xb8791a).fillRoundedRect(-108, -27, 216, 54, 27);
@@ -33,7 +33,7 @@ export class HUD {
     badge.add(scene.add.image(-80, -1, 'star').setDisplaySize(30, 30));
     this.levelText = UI.text(scene, 10, -2, `LEVEL ${level.id}`, 27, { thick: 4 });
     badge.add(this.levelText);
-    keep(UI.text(scene, GAME_W / 2, 84, level.challenge ? 'CHALLENGE  x2 COINS' : level.name.toUpperCase(), 13, { color: level.challenge ? '#ffd23f' : '#ffffff', thick: 3 }).setDepth(depth));
+    keep(UI.text(scene, GAME_W / 2, 84, level.challenge ? 'CHALLENGE  x2 COINS' : level.kind === 'hard' ? 'HARD LEVEL' : level.kind ? 'SUPER HARD LEVEL' : level.name.toUpperCase(), 13, { color: level.challenge || level.kind ? '#ffd23f' : '#ffffff', thick: 3 }).setDepth(depth));
 
     this.coins = keep(UI.coinCounter(scene, GAME_W - 94, 46, 148).setDepth(depth));
     this.coinTarget = { x: GAME_W - 94 - 48, y: 46 };

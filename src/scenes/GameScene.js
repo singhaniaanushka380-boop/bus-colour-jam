@@ -433,10 +433,11 @@ export class GameScene extends Phaser.Scene {
   async applyUnlock(bay) {
     const tk = this.token;
     this.setBusy(true);
-    if (bay === VIP_BAY) unlockVip(this.state); else unlockExtra(this.state);
+    let opened = bay;
+    if (bay === VIP_BAY) unlockVip(this.state); else opened = unlockExtra(this.state); // slots open in order, whichever pad was tapped
     gm.audio.sfx('unlock');
     this.refreshLabels();
-    await this.stage.openBay(bay, true);
+    await this.stage.openBay(opened, true);
     if (!this.alive(tk)) return;
     this.setBusy(false);
     UI.toast(this, bay === VIP_BAY ? 'VIP slot unlocked!' : 'Extra slot unlocked!');
@@ -462,7 +463,7 @@ export class GameScene extends Phaser.Scene {
     const changed = shufflePassengers(this.level, this.state);
     if (!changed) { this.refund(how, BOOST_COST.pax, 'pax'); UI.toast(this, 'Queue is already ideal' + (how !== 'ad' ? ' - refunded' : '')); this.setBusy(false); return; }
     gm.audio.sfx('unlock');
-    this.stage.resetQueue(remainingQueue(this.state), 0, true);
+    this.stage.resetQueue(remainingQueue(this.state), 0, true, this.state.ring);
     UI.toast(this, 'Passengers shuffled!');
     await this.wait(500);
     const events = settle(this.level, this.state);

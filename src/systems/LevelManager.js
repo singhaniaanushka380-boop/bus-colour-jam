@@ -25,7 +25,10 @@ export const LevelManager = {
     if (id <= 5) return { key: 'tutorial', name: 'Beginner', color: 0x3ed16a };
     if (id <= 10) return { key: 'easy', name: 'Easy', color: 0x3d8bff };
     if (id <= 20) return { key: 'medium', name: 'Medium', color: 0xff9a3c };
-    return { key: 'hard', name: 'Challenging', color: 0xa566ff };
+    if (id <= 100) return { key: 'hard', name: 'Challenging', color: 0xa566ff };
+    if (id <= 300) return { key: 'expert', name: 'Expert', color: 0xe0314b };
+    if (id <= 600) return { key: 'master', name: 'Master', color: 0x1fb5a8 };
+    return { key: 'legend', name: 'Legend', color: 0xffb62e };
   },
 
   /**

@@ -1,4 +1,4 @@
-// Level format (v5 "Bus Rush": cars, minivans & coaches, 4 + 4 facing directions).
+// Level format (v6: optional `bays`, `kind`, run-length `queue`) (v5 "Bus Rush": cars, minivans & coaches, 4 + 4 facing directions).
 //
 //   id, name, tip?, challenge?, w, h       parking grid size in cells (max 12 x 12), drawn as a diamond in 3D
 //   vehicles: ['r2E10', '?b5A45', ...]     colour code, CAPACITY CLASS (1-7), facing, head x, head y
@@ -29,6 +29,7 @@ export const CELLS_BY_CAP = { 1: 2, 2: 2, 3: 2, 4: 2, 5: 2, 6: 3, 7: 3 };
 export const VEHICLE_NAMES = { 4: 'Small Car', 8: 'Small Car', 12: 'Beetle', 16: 'Sedan', 24: 'Van', 32: 'Long Van', 40: 'Bus' };
 export const MAX_GRID = 12;
 export const MAX_VEHICLES = 30; // vehicles are tracked in a 31-bit mask
+export const RING_SEATS = 136; // seats on the circle (rows x 4 tracks, see crowdLayout.buildRing)
 export const BAYS = 4; // active parking bays; a 5th (VIP) bay can be unlocked
 
 /** Cells a vehicle at (x,y) moving by (dx,dy) must find empty for its next step. Diagonal steps also need the two corner cells. */
@@ -93,7 +94,7 @@ export function parseLevel(raw) {
       y += b.dy;
     }
   }
-  const queue = [...raw.queue].map((c) => COLOR_BY_CODE[c]);
+  const queue = [...expandQueue(raw.queue)].map((c) => COLOR_BY_CODE[c]);
   return {
     id: raw.id,
     name: raw.name,
@@ -101,7 +102,9 @@ export function parseLevel(raw) {
     challenge: !!raw.challenge,
     w: raw.w,
     h: raw.h,
-    bays: BAYS,
+    ring: raw.ring || RING_SEATS, // passengers standing on the circle (= boardable); hard levels use fewer
+    bays: raw.bays || BAYS, // active bays at the start (hard levels start with fewer, the rest unlock like "+" slots)
+    kind: raw.kind || null, // 'hard' | 'super' | 'ad' (shown in the HUD / level map)
     buses,
     tunnels: raw.tunnels || [],
     queue,
@@ -110,6 +113,15 @@ export function parseLevel(raw) {
     totalPassengers: queue.length,
     raw,
   };
+}
+
+/** Queue strings may be run-length coded: "16b12y" = 16 x b then 12 x y (plain letters are still understood). */
+export function expandQueue(q) {
+  return q.replace(/(\d+)([a-z])/g, (_, n, c) => c.repeat(Number(n)));
+}
+/** Run-length code of a plain queue string (used by the level generator to keep the data file small). */
+export function packQueue(q) {
+  return q.replace(/(.)\1*/g, (m, c) => (m.length > 1 ? `${m.length}${c}` : c));
 }
 
 /** Returns a list of problems (empty = structurally valid). Solvability is checked separately. */
@@ -159,7 +171,7 @@ export function validateRaw(raw) {
     });
   });
   const pass = {};
-  [...raw.queue].forEach((c) => {
+  [...expandQueue(raw.queue)].forEach((c) => {
     const n = COLOR_BY_CODE[c];
     if (!n) p.push(`bad passenger code "${c}"`);
     else pass[n] = (pass[n] || 0) + 1;

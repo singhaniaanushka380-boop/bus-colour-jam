@@ -12,11 +12,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseLevel, validateRaw, CELLS_BY_CAP, DIAGONALS, stepCells, bodyCorners } from '../src/data/levelFormat.js';
+import { parseLevel, validateRaw, packQueue, CELLS_BY_CAP, DIAGONALS, stepCells, bodyCorners } from '../src/data/levelFormat.js';
 import { randomWinRate, jamCount, replay } from '../src/systems/PuzzleValidator.js';
 
 const OUT = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/data/levels.js');
-const TOTAL = 200;
 const INTRO = ['r', 'b', 'y', 'g', 'k', 'o', 's', 'p', 'a', 'n']; // order in which colours appear
 const DIRS = ['N', 'E', 'S', 'W'];
 const D = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0], A: [1, -1], B: [1, 1], C: [-1, 1], D: [-1, -1] };
@@ -42,7 +41,7 @@ const levelName = (id) => `${PLACES[(id * 7) % PLACES.length]} ${KINDS[Math.floo
 
 // Parking-lot silhouettes (every level gets its own shape, like in the reference game).
 const TEMPLATES = ['frame', 'circle', 'diamond', 'ring', 'cross', 'dframe', 'hourglass', 'blocks', 'tri', 'rect', 'circle', 'frame', 'ring', 'diamond'];
-function maskFor(tpl, n) {
+export function maskFor(tpl, n) {
   const c = (n - 1) / 2;
   const t = Math.max(2, Math.round(n / 4));
   switch (tpl) {
@@ -59,15 +58,56 @@ function maskFor(tpl, n) {
   }
 }
 
-function spec(id) {
+// ---------------------------------------------------------------------------------------------------------------------
+// DIFFICULTY SCHEDULE (what the levels are tuned to). "pass rate" = share of random-play games that are won (see randomWinRate).
+//   levels 1-3: 100%  |  4-6: 95%  |  7-10: 90%
+//   from 11: every 3rd level is HARD (80%), every 5th SUPER HARD (60%); from level 150 hard = 75% and super hard = 50%
+//   from level 150 every 2nd level is a 100% breather (unless it is a hard / super hard level)
+//   from level 51 every 3rd level is an AD LEVEL: it starts with one bay locked and is brutal without the extra bay (<= ~25% pass),
+//   the player opens the bay by watching a rewarded ad (then the pass rate is that of a normal hard level)
+//   all other levels: a baseline that slowly falls from 92% (level 11) to 80% (level 1000)
+export const TOTAL = 1000;
+export function targetFor(L) {
+  if (L <= 3) return { kind: null, t: 1, tol: 0.0, name: 'tutorial' };
+  if (L <= 6) return { kind: null, t: 0.95, tol: 0.04, name: 'tutorial' };
+  if (L <= 10) return { kind: null, t: 0.9, tol: 0.05, name: 'easy' };
+  const late = L >= 150;
+  const hard = late ? 0.75 : 0.8;
+  const sup = late ? 0.5 : 0.6;
+  if (L > 50 && L % 3 === 0 && L % 5 !== 0) return { kind: 'ad', t: 0.2, tol: 0.12, aided: hard, name: 'ad' };
+  if (L > 50 && L % 15 === 0) return { kind: 'ad', t: 0.2, tol: 0.12, aided: hard, name: 'ad' };
+  if (L % 5 === 0) return { kind: 'super', t: sup, tol: 0.07, name: 'super' };
+  if (L % 3 === 0) return { kind: 'hard', t: hard, tol: 0.06, name: 'hard' };
+  if (late && L % 2 === 0) return { kind: null, t: 1, tol: 0.0, name: 'breather' };
+  const base = 0.92 - 0.12 * ((L - 11) / 989);
+  return { kind: null, t: base, tol: 0.05, name: 'normal' };
+}
+
+/** Difficulty ladder: step s -> (colours, passengers on the circle, bays). Higher = harder. */
+const RINGS = [136, 96, 64, 48, 36, 28, 24, 20, 16, 12, 8];
+const LAST = [[16, 3], [12, 3], [8, 3]];
+export const MAX_STEP = 8 + (RINGS.length - 1) + LAST.length; // 21
+export function ladder(s, forceBays = 0) {
+  s = Math.max(0, Math.min(MAX_STEP, s));
+  const nCol = Math.min(10, 2 + s);
+  let ring = 136; let bays = 4;
+  if (s > 8 && s <= 8 + RINGS.length - 1) ring = RINGS[s - 8];
+  else if (s > 8 + RINGS.length - 1) [ring, bays] = LAST[s - 8 - (RINGS.length - 1) - 1];
+  if (forceBays) bays = Math.min(bays, forceBays);
+  return { nCol, ring, bays };
+}
+
+const lerp = (a, b, t) => a + (b - a) * t;
+export function spec(id, s = 0, t = targetFor(id)) {
   const p = (id - 1) / (TOTAL - 1);
-  let A = Math.round(3 + 21 * Math.pow(p, 0.6));
-  if (id <= 6) A = [3, 3, 4, 4, 5, 5][id - 1];
-  const challenge = id % 10 === 0;
-  if (challenge) A += 1;
-  A = Math.min(A, 22);
-  const tpl = id <= 5 ? 'rect' : TEMPLATES[(id * 7 + Math.floor(id / 9)) % TEMPLATES.length];
-  // smallest square grid whose silhouette offers ~3.1 cells per vehicle (dense, like the reference game)
+  let A = Math.round(4 + 21 * Math.pow(p, 0.55));
+  if (id <= 3) A = 4;
+  else if (id <= 6) A = 5;
+  const q = Math.pow(p, 0.75);
+  const lenMix = [0.6, 1, 1, 1].map((v, i) => lerp(v, [0.05, 0.2, 0.45, 0.75][i], q));
+  const big = A > 17;
+  const tpl = id <= 5 || big ? (big && id % 2 ? 'circle' : 'rect') : TEMPLATES[(id * 7 + Math.floor(id / 9)) % TEMPLATES.length];
+  // smallest square grid whose silhouette offers ~3.7 cells per vehicle (dense, like the reference game)
   let n = 5;
   for (; n < 12; n++) {
     const m = maskFor(tpl, n);
@@ -75,18 +115,16 @@ function spec(id) {
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m(x, y)) cells++;
     if (cells >= A * 3.7 + 2) break;
   }
-  const w = n;
-  const h = n;
-  const tunnels = id < 20 ? 0 : Math.min(3, 1 + Math.floor((id - 20) / 55)) + (challenge && id >= 40 ? 1 : 0);
+  const lad = ladder(s, t.kind === 'ad' ? 3 : 0);
+  let tunnels = id < 20 ? 0 : Math.min(3, 1 + Math.floor((id - 20) / 250)) + (t.kind && id >= 40 ? 1 : 0);
+  tunnels = Math.max(0, Math.min(tunnels, Math.floor((MAX_VEHICLES_LEVEL - A) / 2)));
   const mysteryFrac = id < 12 ? 0 : Math.min(0.45, 0.1 + p * 0.4);
-  let nCol = id <= 6 ? [2, 2, 2, 3, 3, 3][id - 1] : Math.round(2 + 8 * Math.pow(p, 0.7));
-  nCol = Math.max(2, Math.min(nCol, 10));
-  const window = id <= 3 ? 1 : id <= 10 ? 2 : id <= 40 ? 3 : 4;
-  const target = (0.7 * Math.pow(1 - p, 1.4) + 0.05) * (challenge ? 0.7 : 1);
-  const lenMix = p < 0.12 ? [0.6, 1, 1, 1] : p < 0.4 ? [0.4, 0.75, 1, 1] : p < 0.7 ? [0.32, 0.62, 0.9, 0.97] : [0.28, 0.56, 0.86, 0.95];
+  const nCol = Math.max(2, Math.min(lad.nCol, A));
+  const window = Math.min(lad.bays - 1, id <= 3 ? 1 : id <= 10 ? 2 : 3);
   const diagFrac = id < 8 ? 0 : Math.min(0.38, 0.12 + p * 0.3);
-  return { A, w, h, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, challenge, target };
+  return { A, w: n, h: n, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, ring: lad.ring, bays: lad.bays, challenge: false, target: t.t };
 }
+const MAX_VEHICLES_LEVEL = 30;
 
 function chooseColours(s, count, r) {
   const idx = Math.max(2, Math.min(10, s.nCol, count));
@@ -179,7 +217,7 @@ function placeVehicles(s, r) {
   return out;
 }
 
-function build(id, s, r) {
+export function build(id, s, r) {
   const lay = placeVehicles(s, r);
   if (!lay) return null;
   // tunnels: heads whose garage cell (one behind the tail) lies outside the grid
@@ -228,43 +266,68 @@ function build(id, s, r) {
 const TIPS = {
   1: 'Tap a vehicle whose roof arrow points to a clear road. It drives to a bay and passengers of its colour hop in!',
   2: 'Vehicles cannot drive through other vehicles. Free the way first.',
-  3: 'Only the FRONT passenger of the queue can board. Send the colour they are waiting for.',
+  3: 'Passengers standing on the circle board the parked vehicle of their own colour. Park one and watch them run to it!',
   4: 'There are only 4 bays! A vehicle keeps its bay until every seat is taken.',
   5: 'Small cars have 12-16 seats, vans 24-32 and the big bus 40. Boosters can help when you are stuck.',
 };
 
-export function generateLevel(id, onProgress) {
-  const s = spec(id);
+const seededRate = (level, trials, seed, setup) => randomWinRate(level, trials, mulberry(seed), setup);
+
+/** Builds level `id` and tunes it to its target pass rate. `hint` = difficulty step to start the search from. */
+export function generateLevel(id, onProgress, hint = null) {
+  const T = targetFor(id);
+  const tuneP = (id - 1) / (TOTAL - 1);
+  let step = hint ?? Math.round(Math.max(0, Math.min(MAX_STEP, (1 - T.t) * 14 + tuneP * 6)));
   const seedBase = id * 7919 + 13;
   const seen = new Set();
   let best = null;
-  const why = { nolay: 0, dup: 0, invalid: 0, jam: 0, noplan: 0, ok: 0 };
-  for (let a = 0; a < 4000; a++) {
+  const why = { nolay: 0, dup: 0, invalid: 0, jam: 0, noplan: 0, pax: 0, ok: 0 };
+  const stepTried = {};
+  for (let a = 0; a < 3000; a++) {
     const r = mulberry(seedBase + a * 104729);
-    const sp = { ...s };
-    if (a > 1500) sp.A = Math.max(3, s.A - 1);
-    if (a > 2500) { sp.tunnels = Math.max(0, s.tunnels - 1); sp.nCol = Math.max(2, s.nCol - 2); }
-    const b = build(id, sp, r);
-    if (!b) { why.nolay++; continue; }
-    const key = b.vehicles.join() + b.queue;
+    const s = spec(id, step, T);
+    if (a > 1800) { s.A = Math.max(4, s.A - 1); }
+    const b = build(id, s, r);
+    if (!b) { why.nolay++; step = Math.max(0, step - (a % 3 === 2 ? 1 : 0)); continue; }
+    const key = b.vehicles.join() + b.queue + step;
     if (seen.has(key)) { why.dup++; continue; }
     seen.add(key);
-    const raw = { id, name: levelName(id), w: sp.w, h: sp.h, vehicles: b.vehicles, queue: b.queue, plan: b.plan };
+    const raw = { id, name: levelName(id), w: s.w, h: s.h, vehicles: b.vehicles, queue: packQueue(b.queue), plan: b.plan };
     if (b.tunnels.length) raw.tunnels = b.tunnels;
-    if (s.challenge) raw.challenge = true;
+    if (s.ring < 136) raw.ring = s.ring;
+    if (s.bays < 4) raw.bays = s.bays;
+    if (T.kind) raw.kind = T.kind;
     if (TIPS[id]) raw.tip = TIPS[id];
     if (validateRaw(raw).length) { why.invalid++; continue; }
     const level = parseLevel(raw);
-    if (id > 2 && jamCount(level) / level.totalBuses < (id <= 6 ? 0.3 : 0.45)) { why.jam++; continue; }
+    if (id <= 10 && level.totalPassengers < 50) { why.pax++; continue; }
+    if (id > 2 && jamCount(level) / level.totalBuses < (id <= 6 ? 0.3 : id <= 12 ? 0.4 : 0.45)) { why.jam++; continue; }
     if (!replay(level, level.plan)) { why.noplan++; continue; }
     why.ok++;
-    const rate = randomWinRate(level, 100, r);
-    const tol = 0.08 + Math.floor(a / 300) * 0.04;
-    const err = Math.abs(rate - s.target);
-    if (!best || err < best.err) best = { raw, err, rate, a };
-    if (err <= tol) break;
-    if (a > 1500 && best) break;
+    stepTried[step] = (stepTried[step] || 0) + 1;
+    let rate = seededRate(level, 60, a * 31 + 1);
+    const lo = T.kind === 'ad' ? 0.02 : T.t - T.tol - 0.12;
+    const hi = T.kind === 'ad' ? 0.5 : T.t + T.tol + 0.12;
+    let err = Math.abs(rate - T.t);
+    let aided = null;
+    if (rate >= lo && rate <= hi) {
+      rate = seededRate(level, 200, a * 31 + 2);
+      err = Math.abs(rate - T.t);
+      if (T.kind === 'ad') {
+        aided = seededRate(level, 120, a * 31 + 3, (st) => { st.lock = 0; });
+        if (aided < T.aided - 0.2) err += 1; // must be clearly winnable once the ad has opened the extra bay
+      }
+    }
+    const passes = T.t >= 1 ? rate >= 0.995 : err <= T.tol;
+    if (!best || err < best.err) best = { raw, err, rate, aided, a, step };
+    if (passes && (T.kind !== 'ad' || (aided !== null && aided >= T.aided - 0.2))) break;
+    // closed loop: too easy -> harder step, too hard -> easier step (bigger jumps when far from the target)
+    const gap = rate - T.t;
+    if (T.t >= 1 ? rate < 0.995 : gap < -T.tol) step = Math.max(0, step - Math.max(1, Math.round(Math.abs(gap) * 10)));
+    else if (gap > T.tol) step = Math.min(MAX_STEP, step + Math.max(1, Math.round(gap * 10)));
+    if (process.env.GEN_DEBUG) console.log(`   id ${id} a ${a} step ${s.nCol}/${s.ring}/${s.bays} pax ${level.totalPassengers} rate ${rate.toFixed(2)} -> step ${step}`);
   }
+  if (process.env.GEN_DEBUG) console.log('   why', JSON.stringify(why));
   if (!best) throw new Error(`could not generate level ${id} ${JSON.stringify(why)}`);
   if (onProgress) onProgress(id, best);
   return best.raw;
@@ -274,6 +337,9 @@ const fmt = (raw) => {
   const o = { id: raw.id, name: raw.name, w: raw.w, h: raw.h, vehicles: raw.vehicles };
   if (raw.tunnels) o.tunnels = raw.tunnels;
   o.queue = raw.queue; o.plan = raw.plan;
+  if (raw.ring) o.ring = raw.ring;
+  if (raw.bays) o.bays = raw.bays;
+  if (raw.kind) o.kind = raw.kind;
   if (raw.challenge) o.challenge = true;
   if (raw.tip) o.tip = raw.tip;
   return '  ' + JSON.stringify(o).replace(/"(\w+)":/g, '$1:').replace(/"/g, "'") + ',';
@@ -283,7 +349,7 @@ function writeLevels(levels) {
   const firstDiag = levels.find((l) => l.vehicles.some((v) => /[ABCD]/.test(v[2] === undefined ? '' : (v[0] === '?' ? v[3] : v[2]))));
   if (firstDiag && !firstDiag.tip) firstDiag.tip = 'Some vehicles face diagonally (45 degrees). They drive straight along their roof arrow, so keep both corners clear.';
   const body = levels.map(fmt).join('\n');
-  fs.writeFileSync(OUT, `// 200 levels (see levelFormat.js for the format).\n// Generated by tools/generate-levels.mjs - every level is proven solvable by replaying its stored \`plan\`\n// (npm run verify). Feel free to hand-edit levels, then run \`npm run verify\`.\nexport const LEVELS = [\n${body}\n];\n`);
+  fs.writeFileSync(OUT, `// ${levels.length} levels (see levelFormat.js for the format; queues are run-length coded, e.g. 16b12y).\n// Generated by tools/generate-levels.mjs - every level is proven solvable by replaying its stored \`plan\`\n// (npm run verify). Feel free to hand-edit levels, then run \`npm run verify\`.\nexport const LEVELS = [\n${body}\n];\n`);
   console.log(`wrote ${levels.length} levels -> ${OUT}`);
 }
 
@@ -298,13 +364,21 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const firstTunnel = all.find((l) => l.tunnels);
     if (firstMystery && !firstMystery.tip) firstMystery.tip = 'Vehicles marked ? hide their colour until the vehicle blocking them drives away.';
     if (firstTunnel && !firstTunnel.tip) firstTunnel.tip = 'A garage pushes out a new vehicle as soon as the one in front of it leaves.';
+    const firstAd = all.find((l) => l.kind === 'ad');
+    if (firstAd && !firstAd.tip) firstAd.tip = 'This level starts with one parking slot locked. Tap the green + slot to open it with coins or a short ad.';
+    const firstRing = all.find((l) => l.ring);
+    if (firstRing && !firstRing.tip) firstRing.tip = 'Only the passengers standing on the circle can board. The rest wait in the two queues above.';
     all.forEach((l) => { const lv = parseLevel(l); if (!replay(lv, lv.plan)) throw new Error(`bad ${l.id}`); });
     writeLevels(all);
   } else {
     const from = Number(arg('--from') || 1);
     const to = Number(arg('--to') || TOTAL);
     const res = [];
-    for (let id = from; id <= to; id++) res.push(generateLevel(id, (i, b) => console.log(`level ${i}: win-rate ${(b.rate * 100).toFixed(0)}% (attempt ${b.a})`)));
+    const hints = {};
+    for (let id = from; id <= to; id++) {
+      const T = targetFor(id);
+      res.push(generateLevel(id, (i, b) => { hints[T.name] = b.step; console.log(`level ${i} ${T.name}: win-rate ${(b.rate * 100).toFixed(0)}% (target ${(T.t * 100).toFixed(0)}%${b.aided !== null ? `, with ad ${(b.aided * 100).toFixed(0)}%` : ''}) step ${b.step} attempt ${b.a}`); }, hints[T.name] ?? null));
+    }
     if (arg('--json')) fs.writeFileSync(arg('--json'), JSON.stringify(res));
     else writeLevels(res);
   }

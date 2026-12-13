@@ -798,12 +798,13 @@ export class TerminalStage {
     });
     this.bayFrames.forEach((m, k) => this._bayLook(k, state));
     this.vipCover.visible = !state.vip;
-    this.resetQueue(remainingQueue(state), 0);
+    this.resetQueue(remainingQueue(state), 0, false, state.ring);
   }
 
   /** (Re)builds the crowd from `queue` starting at passenger `qp`: the circle is filled first, then the left arm, then the right arm. */
-  resetQueue(queue, qp, pop = false) {
+  resetQueue(queue, qp, pop = false, ringCap = RING_SEATS) {
     this._hideAll();
+    this.ringCap = Math.min(ringCap, this.L.ring.seats.length); // passengers standing on the circle at most
     this.q = queue;
     this.qNext = qp;
     this.spawnIdx = qp;
@@ -812,7 +813,7 @@ export class TerminalStage {
     if (this.flow == null) this.flow = 0;
     this.vFlow = IDLE_V;
     this.holdUntil = 0;
-    for (let j = 0; j < this.slots.length && this.spawnIdx < queue.length; j++) {
+    for (let j = 0; j < this.slots.length && j < this.ringCap && this.spawnIdx < queue.length; j++) {
       const rec = this._spawn(this.spawnIdx, pop);
       if (!rec) break;
       this.spawnIdx++;
@@ -1012,7 +1013,8 @@ export class TerminalStage {
       const S = mod(0.44 + this.flow / T1 - i / ring.rows, 1) * T1;
       const dist = mod(ring.entries[a][1] - S, T1);
       if (dist < ahead || dist > ahead + ring.tp[1] * 0.9) continue;
-      const n = Math.min(empty.length, arm.list.length);
+      const n = Math.min(empty.length, arm.list.length, this.ringCap - this.ringList.length);
+      if (n <= 0) return; // the circle already holds as many passengers as this level allows
       const balls = arm.list.slice(0, n);
       if (balls.some((b) => b.s < 1)) return; // still popping in
       for (const ball of balls) {
