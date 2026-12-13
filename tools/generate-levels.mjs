@@ -67,6 +67,8 @@ export function maskFor(tpl, n) {
 //   the player opens the bay by watching a rewarded ad (then the pass rate is that of a normal hard level)
 //   all other levels: a baseline that slowly falls from 92% (level 11) to 80% (level 1000)
 export const TOTAL = 1000;
+/** Passengers per level: levels 1-10 have 104, then +4 (one row of the circle) with every level, up to what 26 vehicles can carry. */
+export const paxFor = (id) => Math.min(960, 104 + 4 * Math.max(0, id - 10));
 export function targetFor(L) {
   if (L <= 3) return { kind: null, t: 1, tol: 0.0, name: 'tutorial' };
   if (L <= 6) return { kind: null, t: 0.95, tol: 0.04, name: 'tutorial' };
@@ -100,10 +102,10 @@ export function ladder(s, forceBays = 0) {
 const lerp = (a, b, t) => a + (b - a) * t;
 export function spec(id, s = 0, t = targetFor(id)) {
   const p = (id - 1) / (TOTAL - 1);
-  let A = Math.round(4 + 21 * Math.pow(p, 0.55));
-  if (id <= 3) A = 4;
-  else if (id <= 6) A = 5;
-  const q = Math.pow(p, 0.75);
+  const pax = paxFor(id);
+  const avgSeat = 21 + 17 * Math.min(1, Math.pow(id / 220, 0.8)); // vehicles get bigger as the levels go on
+  const A = Math.max(5, Math.min(26, Math.round(pax / avgSeat)));
+  const q = Math.max(0, Math.min(1, (avgSeat - 17) / 22));
   const lenMix = [0.6, 1, 1, 1].map((v, i) => lerp(v, [0.05, 0.2, 0.45, 0.75][i], q));
   const big = A > 17;
   const tpl = id <= 5 || big ? (big && id % 2 ? 'circle' : 'rect') : TEMPLATES[(id * 7 + Math.floor(id / 9)) % TEMPLATES.length];
@@ -122,7 +124,7 @@ export function spec(id, s = 0, t = targetFor(id)) {
   const nCol = Math.max(2, Math.min(lad.nCol, A));
   const window = Math.min(lad.bays - 1, id <= 3 ? 1 : id <= 10 ? 2 : 3);
   const diagFrac = id < 8 ? 0 : Math.min(0.38, 0.12 + p * 0.3);
-  return { A, w: n, h: n, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, ring: lad.ring, bays: lad.bays, challenge: false, target: t.t };
+  return { A, pax, w: n, h: n, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, ring: lad.ring, bays: lad.bays, challenge: false, target: t.t };
 }
 const MAX_VEHICLES_LEVEL = 30;
 
@@ -149,13 +151,30 @@ function pickCap(q, r) {
   return 7;
 }
 
+const SEAT_OF = { 3: 12, 4: 16, 5: 24, 6: 32, 7: 40 };
+/** Capacity classes of the A vehicles so that they carry exactly s.pax .. s.pax+14 passengers. */
+function fitCaps(s, r) {
+  const caps = [];
+  for (let i = 0; i < s.A; i++) caps.push(Math.max(3, pickCap(s.lenMix, r)));
+  const total = () => caps.reduce((a, c) => a + SEAT_OF[c], 0);
+  for (let g = 0; g < 400; g++) {
+    const t = total();
+    if (t < s.pax) { const k = Math.floor(r() * caps.length); if (caps[k] < 7) caps[k]++; }
+    else if (t > s.pax + 14) { const k = Math.floor(r() * caps.length); if (caps[k] > 3) caps[k]--; }
+    else break;
+  }
+  return total() >= s.pax && total() <= s.pax + 14 ? caps.sort((a, b) => b - a) : null; // big vehicles are placed first
+}
+
 function placeVehicles(s, r) {
   const inMask = maskFor(s.tpl, s.w);
   const occ = new Set();
   const resv = new Set(); // cells beside the body of diagonal vehicles
   const out = [];
+  const caps = s.pax ? fitCaps(s, r) : null;
+  if (s.pax && !caps) return null;
   for (let i = 0; i < s.A; i++) {
-    const cap = pickCap(s.lenMix, r);
+    const cap = caps ? caps[i] : pickCap(s.lenMix, r);
     const len = CELLS_BY_CAP[cap];
     let placed = null;
     let bestScore = -1;
@@ -286,7 +305,7 @@ export function generateLevel(id, onProgress, hint = null) {
   for (let a = 0; a < 3000; a++) {
     const r = mulberry(seedBase + a * 104729);
     const s = spec(id, step, T);
-    if (a > 1800) { s.A = Math.max(4, s.A - 1); }
+    
     const b = build(id, s, r);
     if (!b) { why.nolay++; step = Math.max(0, step - (a % 3 === 2 ? 1 : 0)); continue; }
     const key = b.vehicles.join() + b.queue + step;
@@ -300,7 +319,7 @@ export function generateLevel(id, onProgress, hint = null) {
     if (TIPS[id]) raw.tip = TIPS[id];
     if (validateRaw(raw).length) { why.invalid++; continue; }
     const level = parseLevel(raw);
-    if (id <= 10 && level.totalPassengers < 50) { why.pax++; continue; }
+    if (level.totalPassengers < paxFor(id)) { why.pax++; continue; }
     if (id > 2 && jamCount(level) / level.totalBuses < (id <= 6 ? 0.3 : id <= 12 ? 0.4 : 0.45)) { why.jam++; continue; }
     if (!replay(level, level.plan)) { why.noplan++; continue; }
     why.ok++;

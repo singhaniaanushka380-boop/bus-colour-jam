@@ -3,11 +3,11 @@
 //  - the stored `plan` really wins when replayed from a fresh state (exact proof of solvability)
 //  - boosters never break a level: Shuffle Passengers / Shuffle Colors / VIP keep it winnable
 //  - difficulty schedule: random-play pass rate of every level is compared with its target (see targetFor in generate-levels.mjs),
-//    levels 1-10 have >= 50 passengers, passengers grow with the level number
+//    levels 1-10 have 100+ passengers, then +4 with every level
 //   npm run verify            (add --search to also run the solver on every level, --fast for fewer random-play trials)
 import { LEVELS } from '../src/data/levels.js';
 import { parseLevel, validateRaw } from '../src/data/levelFormat.js';
-import { targetFor } from './generate-levels.mjs';
+import { targetFor, paxFor } from './generate-levels.mjs';
 import {
   createState, replay, solve, randomWinRate, jamCount, shufflePassengers, shuffleColors, unlockVip, exitBus,
 } from '../src/systems/PuzzleValidator.js';
@@ -66,7 +66,7 @@ for (const raw of LEVELS) {
       const key = T.name;
       stat[key] = stat[key] || [0, 0, 0, 0];
       stat[key][0]++; stat[key][1] += rate; stat[key][2] += T.t; if (off) { stat[key][3]++; warn++; }
-      if (raw.id <= 10 && level.totalPassengers < 50) problems.push(`only ${level.totalPassengers} passengers (levels 1-10 need 50+)`);
+      if (level.totalPassengers < paxFor(raw.id)) problems.push(`only ${level.totalPassengers} passengers (this level needs ${paxFor(raw.id)}+)`);
       if (level.totalBuses > 30) problems.push('more than 30 vehicles');
       const hb = Math.floor((raw.id - 1) / 100);
       paxByHundred[hb] = paxByHundred[hb] || [0, 0]; paxByHundred[hb][0] += level.totalPassengers; paxByHundred[hb][1]++;
