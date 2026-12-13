@@ -69,6 +69,15 @@ export function maskFor(tpl, n) {
 export const TOTAL = 1000;
 /** Passengers per level: levels 1-10 have 104, then +4 (one row of the circle) with every level, up to what 26 vehicles can carry. */
 export const paxFor = (id) => Math.min(960, 104 + 4 * Math.max(0, id - 10));
+// Ad levels: every 3rd level from 51 on, thinned out evenly so that exactly 30% of all 1000 levels are ad levels (300).
+const AD_LEVELS = (() => {
+  const every3 = [];
+  for (let L = 51; L <= TOTAL; L++) if (L % 3 === 0) every3.push(L);
+  const drop = every3.length - Math.round(TOTAL * 0.3);
+  const keep = new Set(every3);
+  for (let i = 0; i < every3.length; i++) if (Math.floor(((i + 1) * drop) / every3.length) > Math.floor((i * drop) / every3.length)) keep.delete(every3[i]);
+  return keep;
+})();
 export function targetFor(L) {
   if (L <= 3) return { kind: null, t: 1, tol: 0.0, name: 'tutorial' };
   if (L <= 6) return { kind: null, t: 0.95, tol: 0.04, name: 'tutorial' };
@@ -76,8 +85,7 @@ export function targetFor(L) {
   const late = L >= 150;
   const hard = late ? 0.75 : 0.8;
   const sup = late ? 0.5 : 0.6;
-  if (L > 50 && L % 3 === 0 && L % 5 !== 0) return { kind: 'ad', t: 0.2, tol: 0.12, aided: hard, name: 'ad' };
-  if (L > 50 && L % 15 === 0) return { kind: 'ad', t: 0.2, tol: 0.12, aided: hard, name: 'ad' };
+  if (AD_LEVELS.has(L)) return { kind: 'ad', t: 0.2, tol: 0.12, aided: hard, name: 'ad' };
   if (L % 5 === 0) return { kind: 'super', t: sup, tol: 0.07, name: 'super' };
   if (L % 3 === 0) return { kind: 'hard', t: hard, tol: 0.06, name: 'hard' };
   if (late && L % 2 === 0) return { kind: null, t: 1, tol: 0.0, name: 'breather' };
