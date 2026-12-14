@@ -56,9 +56,9 @@ for (const raw of LEVELS) {
       const rate = randomWinRate(level, FAST ? 60 : 200, rnd);
       let note = '';
       if (T.kind === 'ad') {
-        const aided = randomWinRate(level, FAST ? 60 : 120, rnd, (st) => { st.lock = 0; });
+        const aided = randomWinRate(level, FAST ? 60 : 120, rnd, (st) => { st.extra = 1; });
         note = `, with the ad bay ${(aided * 100).toFixed(0)}%`;
-        if (level.bays >= 4) problems.push('ad level must start with a locked bay');
+        if (level.bays < 4) problems.push('no base bay may start locked (4 open + 3 "+" slots)');
         if (aided < T.aided - 0.25) { warn++; note += ' (!)'; }
       }
       const tolerance = T.t >= 1 ? 0.03 : T.tol + 0.09;

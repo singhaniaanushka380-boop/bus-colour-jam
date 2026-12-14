@@ -63,8 +63,8 @@ export function maskFor(tpl, n) {
 //   levels 1-3: 100%  |  4-6: 95%  |  7-10: 90%
 //   from 11: every 3rd level is HARD (80%), every 5th SUPER HARD (60%); from level 150 hard = 75% and super hard = 50%
 //   from level 150 every 2nd level is a 100% breather (unless it is a hard / super hard level)
-//   from level 51 every 3rd level is an AD LEVEL: it starts with one bay locked and is brutal without the extra bay (<= ~25% pass),
-//   the player opens the bay by watching a rewarded ad (then the pass rate is that of a normal hard level)
+//   from level 51 every 3rd level is an AD LEVEL: all 4 bays open (+ the 3 locked "+" slots) and is brutal without an extra slot (<= ~25% pass),
+//   the player opens a "+" slot by watching a rewarded ad (then the pass rate is that of a normal hard level)
 //   all other levels: a baseline that slowly falls from 92% (level 11) to 80% (level 1000)
 export const TOTAL = 1000;
 /** Passengers per level: levels 1-10 have 104, then +4 (one row of the circle) with every level, up to what 26 vehicles can carry. */
@@ -95,7 +95,7 @@ export function targetFor(L) {
 
 /** Difficulty ladder: step s -> (colours, passengers on the circle, bays). Higher = harder. */
 const RINGS = [136, 96, 64, 48, 36, 28, 24, 20, 16, 12, 8];
-const LAST = [[16, 3], [12, 3], [8, 3]];
+const LAST = [[6, 4], [4, 4], [4, 4]]; // the 4 base bays never lock: hardest steps only shrink the circle
 export const MAX_STEP = 8 + (RINGS.length - 1) + LAST.length; // 21
 export function ladder(s, forceBays = 0) {
   s = Math.max(0, Math.min(MAX_STEP, s));
@@ -125,7 +125,7 @@ export function spec(id, s = 0, t = targetFor(id)) {
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m(x, y)) cells++;
     if (cells >= A * 3.7 + 2) break;
   }
-  const lad = ladder(s, t.kind === 'ad' ? 3 : 0);
+  const lad = ladder(s);
   let tunnels = id < 20 ? 0 : Math.min(3, 1 + Math.floor((id - 20) / 250)) + (t.kind && id >= 40 ? 1 : 0);
   tunnels = Math.max(0, Math.min(tunnels, Math.floor((MAX_VEHICLES_LEVEL - A) / 2)));
   const mysteryFrac = id < 12 ? 0 : Math.min(0.45, 0.1 + p * 0.4);
@@ -341,7 +341,7 @@ export function generateLevel(id, onProgress, hint = null) {
       rate = seededRate(level, 200, a * 31 + 2);
       err = Math.abs(rate - T.t);
       if (T.kind === 'ad') {
-        aided = seededRate(level, 120, a * 31 + 3, (st) => { st.lock = 0; });
+        aided = seededRate(level, 120, a * 31 + 3, (st) => { st.extra = 1; });
         if (aided < T.aided - 0.2) err += 1; // must be clearly winnable once the ad has opened the extra bay
       }
     }
@@ -392,7 +392,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (firstMystery && !firstMystery.tip) firstMystery.tip = 'Vehicles marked ? hide their colour until the vehicle blocking them drives away.';
     if (firstTunnel && !firstTunnel.tip) firstTunnel.tip = 'A garage pushes out a new vehicle as soon as the one in front of it leaves.';
     const firstAd = all.find((l) => l.kind === 'ad');
-    if (firstAd && !firstAd.tip) firstAd.tip = 'This level starts with one parking slot locked. Tap the green + slot to open it with coins or a short ad.';
+    if (firstAd && !firstAd.tip) firstAd.tip = 'Tough level! Stuck? Tap a green + slot to open an extra parking slot with coins or a short ad.';
     const firstRing = all.find((l) => l.ring);
     if (firstRing && !firstRing.tip) firstRing.tip = 'Only the passengers standing on the circle can board. The rest wait in the two queues above.';
     all.forEach((l) => { const lv = parseLevel(l); if (!replay(lv, lv.plan)) throw new Error(`bad ${l.id}`); });
