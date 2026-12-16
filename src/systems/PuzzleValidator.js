@@ -4,28 +4,68 @@
 //  1. Tap a vehicle: it drives straight ahead (the way its roof arrow points) out of the grid. Every cell ahead
 //     must be free of other vehicles, otherwise it bumps.
 //  2. It then parks in a free ACTIVE BAY (4 bays; a 5th VIP bay can be unlocked). No free bay = it cannot leave.
-//  3. Only the FRONT passenger of the single queue can board. If a parked vehicle of exactly that colour has a free
-//     seat, he/she boards - and the next passenger tries immediately (chain reaction).
+//  3. Passengers standing ON THE CIRCLE (the first RING_SEATS passengers of the queue; the arms wait behind it) board a parked
+//     vehicle of exactly their colour, wherever they stand on the circle. When several parked vehicles could board, the one
+//     whose colour stands nearest the front of the queue goes first. Passengers keep boarding immediately (chain reaction).
 //  4. A vehicle with every seat taken departs and frees its bay.
 //  5. Win: every vehicle has departed. Lose ("Out of Space"): no vehicle can leave and nobody can board.
 //  Tunnels: a vehicle waiting in a garage drives out when the vehicle in front of it has left.
 //  Mystery vehicles hide their colour while another vehicle blocks them (display only - rules use the real colour).
 
-import { BAYS } from '../data/levelFormat.js';
+import { BAYS, RING_SEATS } from '../data/levelFormat.js';
 
 export const EXTRA_BAYS = 3; // the three green "+" slots (unlocked by watching a rewarded ad)
 export const VIP_BAY = BAYS; // index of the VIP bay
 export const TOTAL_BAYS = BAYS + 1 + EXTRA_BAYS; // 4 active + VIP + 3 extra
 
+/** { colour: [queue positions, ascending] } */
+export function indexQueue(queue) {
+  const idx = {};
+  for (let i = 0; i < queue.length; i++) (idx[queue[i]] || (idx[queue[i]] = [])).push(i);
+  return idx;
+}
+export { RING_SEATS };
+const lowerBound = (arr, x) => { let lo = 0; let hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < x) lo = m + 1; else hi = m; } return lo; };
+/** Place (0 = front) of the next passenger of colour c among everybody still waiting. */
+function placeOf(state, c) {
+  const p = state.idx[c][state.used[c] || 0];
+  let before = p;
+  for (const d of Object.keys(state.idx)) before -= Math.min(state.used[d] || 0, lowerBound(state.idx[d], p));
+  return before;
+}
+const remainingOf = (state, c) => (state.idx[c] ? state.idx[c].length : 0) - (state.used[c] || 0);
+
+/** Colours of the passengers still waiting, in queue order (what the crowd on screen has to look like). */
+export function remainingQueue(state) {
+  const all = [];
+  for (const c of Object.keys(state.idx)) for (let k = state.used[c] || 0; k < state.idx[c].length; k++) all.push([state.idx[c][k], c]);
+  all.sort((a, b) => a[0] - b[0]);
+  return all.map((x) => x[1]);
+}
+
+function frontColour(s) {
+  let best = null;
+  let bestRank = Infinity;
+  for (const c of Object.keys(s.idx)) {
+    const u = s.used[c] || 0;
+    if (u < s.idx[c].length && s.idx[c][u] < bestRank) { bestRank = s.idx[c][u]; best = c; }
+  }
+  return best;
+}
+
 export function createState(level) {
   return {
+    idx: indexQueue(level.queue), // passenger positions per colour (static)
+    used: {}, // how many passengers of each colour have boarded
     removed: 0, // vehicles that have left the grid (parked or departed)
     bayBus: new Array(TOTAL_BAYS).fill(-1),
     bayFill: new Array(TOTAL_BAYS).fill(0),
     queue: level.queue, // colour per passenger (replaced by the Shuffle Passengers booster)
     qp: 0, // passengers already boarded
     col: level.buses.map((b) => b.color), // current colour per vehicle (Shuffle Colors booster may change it)
+    ring: level.ring || RING_SEATS, // how many passengers stand on the circle (and can board)
     vip: false,
+    lock: Math.max(0, BAYS - (level.bays || BAYS)), // base bays that start LOCKED (hard levels): the highest ones, opened like "+" slots
     extra: 0, // how many of the "+" slots are open
     departed: 0,
     boarded: 0,
@@ -34,13 +74,17 @@ export function createState(level) {
 
 export function cloneState(s) {
   return {
+    idx: s.idx, used: { ...s.used },
     removed: s.removed, bayBus: s.bayBus.slice(), bayFill: s.bayFill.slice(), queue: s.queue, qp: s.qp,
-    col: s.col, vip: s.vip, extra: s.extra || 0, departed: s.departed, boarded: s.boarded,
+    col: s.col, ring: s.ring, vip: s.vip, lock: s.lock || 0, extra: s.extra || 0, departed: s.departed, boarded: s.boarded,
   };
 }
 
-export const bayOpen = (state, i) => i < BAYS || (i === VIP_BAY ? !!state.vip : i - VIP_BAY - 1 < (state.extra || 0));
-export const findFreeBay = (state) => {
+export const bayOpen = (state, i) => (i < BAYS ? i < BAYS - (state.lock || 0) : i === VIP_BAY ? !!state.vip : i - VIP_BAY - 1 < (state.extra || 0));
+/** Lowest free bay. `avoid` (bit mask) = bays whose last vehicle is still pulling out on screen: used only if nothing else is free,
+ *  so a tapped vehicle never waits for a bay that is visually busy while another one is really empty. */
+export const findFreeBay = (state, avoid = 0) => {
+  for (let i = 0; i < TOTAL_BAYS; i++) if (bayOpen(state, i) && state.bayBus[i] < 0 && !((avoid >> i) & 1)) return i;
   for (let i = 0; i < TOTAL_BAYS; i++) if (bayOpen(state, i) && state.bayBus[i] < 0) return i;
   return -1;
 };
@@ -85,22 +129,25 @@ export function legalMoves(level, state) {
 export const isWon = (level, state) => state.departed === level.buses.length;
 export const isStuck = (level, state) => !isWon(level, state) && legalMoves(level, state).length === 0;
 
-/** The front passenger boards (chain reaction) until nobody can. Mutates state, returns events. */
+/** Passengers board (chain reaction) until nobody can. Mutates state, returns events. */
 export function settle(level, state) {
   const events = [];
   for (;;) {
-    const colour = state.queue[state.qp];
-    if (!colour) break;
     let best = -1;
+    let bestRank = Infinity;
     for (let bay = 0; bay < TOTAL_BAYS; bay++) {
       const bi = state.bayBus[bay];
-      if (bi < 0) continue;
-      if (state.col[bi] !== colour || state.bayFill[bay] >= level.buses[bi].seats) continue;
-      if (best < 0 || state.bayFill[bay] > state.bayFill[best] || (state.bayFill[bay] === state.bayFill[best] && bi < state.bayBus[best])) best = bay;
+      if (bi < 0 || state.bayFill[bay] >= level.buses[bi].seats) continue;
+      const c = state.col[bi];
+      if (remainingOf(state, c) <= 0 || placeOf(state, c) >= state.ring) continue; // not on the circle yet
+      const rank = state.idx[c][state.used[c] || 0]; // where the next passenger of this colour stands in the queue
+      if (best < 0 || rank < bestRank || (rank === bestRank && (state.bayFill[bay] > state.bayFill[best] || (state.bayFill[bay] === state.bayFill[best] && bi < state.bayBus[best])))) { best = bay; bestRank = rank; }
     }
     if (best < 0) break;
     const bus = state.bayBus[best];
+    const colour = state.col[bus];
     const seat = state.bayFill[best];
+    state.used[colour] = (state.used[colour] || 0) + 1;
     state.qp++;
     state.bayFill[best]++;
     state.boarded++;
@@ -116,10 +163,10 @@ export function settle(level, state) {
 }
 
 /** Sends vehicle `i` out of the grid. Returns { ok, reason?, events } and mutates state when ok. */
-export function exitBus(level, state, i) {
+export function exitBus(level, state, i, avoid = 0) {
   const why = whyBlocked(level, state, i);
   if (why) return { ok: false, ...why, events: [] };
-  const bay = findFreeBay(state);
+  const bay = findFreeBay(state, avoid);
   state.removed |= 1 << i;
   state.bayBus[bay] = i;
   state.bayFill[bay] = 0;
@@ -132,7 +179,7 @@ export function stateKey(state) {
   const bays = [];
   for (let k = 0; k < TOTAL_BAYS; k++) if (state.bayBus[k] >= 0) bays.push(state.bayBus[k] * 16 + state.bayFill[k]);
   bays.sort((a, b) => a - b);
-  return `${state.removed}|${bays.join(',')}|${state.qp}|${state.vip ? 1 : 0}${state.extra || 0}`;
+  return `${state.removed}|${bays.join(',')}|${state.qp}|${state.vip ? 1 : 0}${state.extra || 0}${state.lock || 0}`;
 }
 
 /** Depth-first search with a dead-state memo. Moves are vehicle indices; a winning line has one move per vehicle. */
@@ -145,7 +192,7 @@ export function solve(level, start, { maxNodes = 400000 } = {}) {
     if (++nodes > maxNodes) return false;
     const key = stateKey(s);
     if (dead.has(key)) return false;
-    const front = s.queue[s.qp];
+    const front = frontColour(s);
     const moves = legalMoves(level, s).sort((a, b) => {
       const sa = s.col[a] === front ? 0 : 1;
       const sb = s.col[b] === front ? 0 : 1;
@@ -186,10 +233,11 @@ export function replay(level, path) {
 }
 
 /** Share of uniformly-random playthroughs that win (difficulty gauge used by the level generator). */
-export function randomWinRate(level, trials, rnd = Math.random) {
+export function randomWinRate(level, trials, rnd = Math.random, setup = null) {
   let wins = 0;
   for (let t = 0; t < trials; t++) {
     const s = createState(level);
+    if (setup) setup(s); // e.g. open extra bays
     for (;;) {
       if (isWon(level, s)) { wins++; break; }
       const m = legalMoves(level, s);
@@ -213,6 +261,10 @@ export function unlockVip(state) {
 
 /** Unlock the next green "+" slot (rewarded ad). Returns the bay index, or -1 if all are open. */
 export function unlockExtra(state) {
+  if ((state.lock || 0) > 0) { // a base bay that this level started without comes first
+    state.lock--;
+    return BAYS - state.lock - 1;
+  }
   if ((state.extra || 0) >= EXTRA_BAYS) return -1;
   state.extra = (state.extra || 0) + 1;
   return VIP_BAY + state.extra;
@@ -220,6 +272,7 @@ export function unlockExtra(state) {
 
 /** Next locked bay (VIP first, then the "+" slots), or -1. */
 export function nextLockedBay(state) {
+  if ((state.lock || 0) > 0) return BAYS - state.lock;
   for (let i = BAYS; i < TOTAL_BAYS; i++) if (!bayOpen(state, i)) return i;
   return -1;
 }
@@ -232,6 +285,7 @@ const shuffled = (arr, rnd) => { const a = arr.slice(); for (let i = a.length - 
  * Returns true when the queue changed.
  */
 export function shufflePassengers(level, state, rnd = Math.random) {
+  if (level) return false; // free boarding: the order of the waiting passengers no longer matters, nothing to arrange
   const remaining = state.queue.length - state.qp;
   if (remaining < 2) return false;
   const base = solve(level, state, { maxNodes: 80000 });
@@ -277,7 +331,7 @@ export function shuffleColors(level, state, rnd = Math.random) {
   level.buses.forEach((b, i) => { if (!(state.removed & (1 << i))) lot.push(i); });
   if (lot.length < 2) return false;
   const need = {};
-  for (let k = state.qp; k < state.queue.length; k++) need[state.queue[k]] = (need[state.queue[k]] || 0) + 1;
+  for (const c of Object.keys(state.idx)) need[c] = remainingOf(state, c);
   state.bayBus.forEach((bi, bay) => { if (bi >= 0) need[state.col[bi]] = (need[state.col[bi]] || 0) - (level.buses[bi].seats - state.bayFill[bay]); });
   const colours = Object.keys(need).filter((c) => need[c] > 0);
   const results = [];

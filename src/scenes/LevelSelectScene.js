@@ -26,7 +26,7 @@ export class LevelSelectScene extends Phaser.Scene {
     }
     this.drawPath();
     this.drawTierBanners();
-    for (let i = 0; i < total; i++) this.makeNode(i + 1);
+    this.nodes = new Array(total).fill(null); // level nodes are created only while they are near the screen (1000 levels)
 
     this.buildHeader();
 
@@ -35,6 +35,7 @@ export class LevelSelectScene extends Phaser.Scene {
     const focus = Math.min(gm.save.unlocked, total) - 1;
     this.setScroll(GAME_H * 0.55 - this.nodePos[focus].y);
     this.moved = 0;
+    this.events.once('shutdown', () => { this.nodes = []; });
     this.input.on('pointerdown', (p) => {
       this.dragStartY = p.y;
       this.layerStartY = this.layer.y;
@@ -51,6 +52,26 @@ export class LevelSelectScene extends Phaser.Scene {
 
   setScroll(y) {
     this.layer.y = Phaser.Math.Clamp(y, this.minY, 0);
+    this.refreshNodes();
+  }
+
+  /** Creates the nodes that are (nearly) on screen and throws away the ones that are far off. */
+  refreshNodes() {
+    if (!this.nodes || !this.nodes.length) return;
+    const top = -this.layer.y - 260;
+    const bottom = -this.layer.y + GAME_H + 260;
+    for (let i = 0; i < this.nodes.length; i++) {
+      const y = this.nodePos[i].y;
+      const near = y >= top && y <= bottom;
+      if (near && !this.nodes[i]) this.nodes[i] = this.makeNode(i + 1);
+      else if (!near && this.nodes[i] && (y < top - 600 || y > bottom + 600)) {
+        const c = this.nodes[i];
+        c.list.forEach((ch) => this.tweens.killTweensOf(ch));
+        this.tweens.killTweensOf(c);
+        c.destroy(true);
+        this.nodes[i] = null;
+      }
+    }
   }
 
   drawPath() {
@@ -69,6 +90,9 @@ export class LevelSelectScene extends Phaser.Scene {
       { at: 5, label: 'EASY', color: 0x3d8bff },
       { at: 10, label: 'MEDIUM', color: 0xff9a3c },
       { at: 20, label: 'CHALLENGING', color: 0xa566ff },
+      { at: 100, label: 'EXPERT', color: 0xe0314b },
+      { at: 300, label: 'MASTER', color: 0x1fb5a8 },
+      { at: 600, label: 'LEGEND', color: 0xffb62e },
     ];
     tiers.forEach((t) => {
       const y = t.at === 0 ? this.nodePos[0].y + 78 : (this.nodePos[t.at - 1].y + this.nodePos[t.at].y) / 2;
@@ -83,8 +107,10 @@ export class LevelSelectScene extends Phaser.Scene {
     const stars = gm.save.getStars(id);
     const isCurrent = unlocked && stars === 0;
     const tier = LevelManager.tier(id);
-    const r = level.challenge ? 40 : 34;
-    const col = !unlocked ? 0x8c96b0 : level.challenge ? 0xa566ff : tier.color;
+    const kindCol = { hard: 0xff6a2b, super: 0xe0314b, ad: 0xe0314b }[level.kind];
+    const marked = !!(level.challenge || kindCol);
+    const r = marked ? 40 : 34;
+    const col = !unlocked ? 0x8c96b0 : kindCol || (level.challenge ? 0xa566ff : tier.color);
 
     const c = this.add.container(x, y);
     const g = this.add.graphics();
@@ -94,13 +120,14 @@ export class LevelSelectScene extends Phaser.Scene {
     g.fillStyle(col).fillCircle(0, 0, r - 2);
     g.fillStyle(0xffffff, 0.3).fillEllipse(0, -r * 0.45, r * 1.1, r * 0.5);
     c.add(g);
-    if (unlocked) c.add(UI.text(this, 0, -2, `${id}`, level.challenge ? 34 : 30));
+    if (unlocked) c.add(UI.text(this, 0, -2, `${id}`, marked ? 34 : 30));
     else c.add(this.add.image(0, -2, 'ic_lock').setDisplaySize(32, 32));
 
     if (unlocked && (stars > 0 || isCurrent)) {
       for (let i = 0; i < 3; i++) c.add(this.add.image((i - 1) * 24, r + 12 - (i === 1 ? 0 : 5), i < stars ? 'star' : 'star_off').setDisplaySize(24, 24));
     }
     if (level.challenge) c.add(UI.text(this, 0, -r - 14, 'x2', 18, { color: '#ffd23f' }));
+    else if (level.kind) c.add(UI.text(this, 0, -r - 14, level.kind === 'hard' ? 'HARD' : level.kind === 'super' ? 'SUPER' : 'AD', 16, { color: '#ffd23f' }));
 
     if (isCurrent) {
       const ring = this.add.graphics();
@@ -126,6 +153,7 @@ export class LevelSelectScene extends Phaser.Scene {
       UI.go(this, 'Game', { levelId: id });
     });
     this.layer.add(c);
+    return c;
   }
 
   buildHeader() {

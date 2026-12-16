@@ -5,7 +5,7 @@ import { GAME_W, GAME_H, BOOST_COST, COLORS } from '../config.js';
 import { gm } from '../systems/GameManager.js';
 import { LevelManager } from '../systems/LevelManager.js';
 import {
-  createState, exitBus, whyBlocked, isWon, isStuck, hintMove, findFreeBay, isRevealed, isSpawned,
+  createState, remainingQueue, exitBus, whyBlocked, isWon, isStuck, hintMove, findFreeBay, isRevealed, isSpawned,
   settle, unlockVip, unlockExtra, nextLockedBay, bayOpen, shufflePassengers, shuffleColors, TOTAL_BAYS, VIP_BAY,
 } from '../systems/PuzzleValidator.js';
 import { getStage } from '../three/TerminalStage.js';
@@ -14,7 +14,7 @@ import { adManager } from '../systems/AdManager.js';
 import { UI, Fx } from '../ui/UIManager.js';
 
 const FAIL_TIPS = [
-  'Only the FRONT passenger boards. Park the vehicle whose colour matches him!',
+  'Passengers standing on the circle board the parked vehicle of their own colour. Park one and watch them run to it!',
   'A vehicle nobody is waiting for blocks a precious bay. Keep one bay free!',
   'Vehicles cannot drive through other vehicles. Free the one in front first.',
   'Shuffle People or Shuffle Colors can rescue a bad jam.',
@@ -200,6 +200,7 @@ export class GameScene extends Phaser.Scene {
     this.arrive = {};
     this.after = {};
     this.bayFree = Array.from({ length: TOTAL_BAYS }, () => Promise.resolve());
+    this.held = new Array(TOTAL_BAYS).fill(0); // bays whose vehicle is still boarding / pulling out (animation side)
     this.animQ = Promise.resolve();
     this.inflight = 0;
     this.idleWaiters = [];
@@ -210,11 +211,17 @@ export class GameScene extends Phaser.Scene {
     return this.inflight === 0 ? Promise.resolve() : new Promise((res) => this.idleWaiters.push(res));
   }
 
+  heldMask() {
+    let m = 0;
+    for (let k = 0; k < this.held.length; k++) if (this.held[k] > 0) m |= 1 << k;
+    return m;
+  }
+
   doMove(i) {
     const tk = this.token;
     this.stage.setHint(null);
     this.moveCount++;
-    const res = exitBus(this.level, this.state, i);
+    const res = exitBus(this.level, this.state, i, this.heldMask());
     return this.launch(res.events, tk); // resolves when the animation is over (callers normally do not wait)
   }
 
@@ -247,6 +254,8 @@ export class GameScene extends Phaser.Scene {
       } else if (ev.type === 'depart') {
         ev.free = {};
         this.bayFree[ev.bay] = new Promise((res) => { ev.free.resolve = res; });
+        this.held[ev.bay]++;
+        this.bayFree[ev.bay].then(() => { this.held[ev.bay]--; });
       }
     }
     const slot = this.animQ.then(() => this.dispatch(events, tk));
@@ -287,10 +296,10 @@ export class GameScene extends Phaser.Scene {
       if (ev.type === 'park') {
         jobs.push((this.arrive[ev.bus] || Promise.resolve(true)).then(() => this.after[ev.bus]));
       } else if (ev.type === 'board') {
-        const ok = await (this.arrive[ev.bus] || Promise.resolve(true)); // passengers start once the vehicle is in its bay
+        const ok = await (this.arrive[ev.bus] || Promise.resolve(true)); // passengers set off only once the vehicle is parked in its bay
         if (!ok || !this.alive(tk)) return { done: Promise.resolve(false) };
         const col = COLORS[ev.color];
-        const job = st.boardOne(ev.bus, ev.bay, ev.seat).then((done) => {
+        const job = st.boardOne(ev.bus, ev.bay, ev.seat, null, ev.color).then((done) => {
           if (!done || !this.alive(tk)) return;
           this.shownBoarded++;
           this.hud.setProgress(this.shownBoarded);
@@ -303,7 +312,7 @@ export class GameScene extends Phaser.Scene {
         if (!boards.has(ev.bus)) boards.set(ev.bus, []);
         boards.get(ev.bus).push(job);
         jobs.push(job);
-        await this.wait(ev.seat % 4 === 3 ? 230 : 35); // passengers go in rows of four
+        // (no pause: everybody for this vehicle leaves the circle together)
       } else if (ev.type === 'depart') {
         // the vehicle is full: it pulls out at once, the moment its last passenger is inside
         jobs.push(Promise.all(boards.get(ev.bus) || []).then(() => this.departNow(ev, tk)));
@@ -424,10 +433,11 @@ export class GameScene extends Phaser.Scene {
   async applyUnlock(bay) {
     const tk = this.token;
     this.setBusy(true);
-    if (bay === VIP_BAY) unlockVip(this.state); else unlockExtra(this.state);
+    let opened = bay;
+    if (bay === VIP_BAY) unlockVip(this.state); else opened = unlockExtra(this.state); // slots open in order, whichever pad was tapped
     gm.audio.sfx('unlock');
     this.refreshLabels();
-    await this.stage.openBay(bay, true);
+    await this.stage.openBay(opened, true);
     if (!this.alive(tk)) return;
     this.setBusy(false);
     UI.toast(this, bay === VIP_BAY ? 'VIP slot unlocked!' : 'Extra slot unlocked!');
@@ -453,7 +463,7 @@ export class GameScene extends Phaser.Scene {
     const changed = shufflePassengers(this.level, this.state);
     if (!changed) { this.refund(how, BOOST_COST.pax, 'pax'); UI.toast(this, 'Queue is already ideal' + (how !== 'ad' ? ' - refunded' : '')); this.setBusy(false); return; }
     gm.audio.sfx('unlock');
-    this.stage.resetQueue(this.state.queue, this.state.qp, true);
+    this.stage.resetQueue(remainingQueue(this.state), 0, true, this.state.ring);
     UI.toast(this, 'Passengers shuffled!');
     await this.wait(500);
     const events = settle(this.level, this.state);
