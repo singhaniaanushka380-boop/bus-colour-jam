@@ -94,8 +94,8 @@ export function targetFor(L) {
 }
 
 /** Difficulty ladder: step s -> (colours, passengers on the circle, bays). Higher = harder. */
-const RINGS = [136, 96, 64, 48, 36, 28, 24, 20, 16, 12, 8];
-const LAST = [[6, 4], [4, 4], [4, 4]]; // the 4 base bays never lock: hardest steps only shrink the circle
+const RINGS = [136]; // the circle is always full (136 passengers): difficulty comes from colours, vehicles and bays, never from an emptier circle
+const LAST = [];
 export const MAX_STEP = 8 + (RINGS.length - 1) + LAST.length; // 21
 export function ladder(s, forceBays = 0) {
   s = Math.max(0, Math.min(MAX_STEP, s));
