@@ -94,17 +94,16 @@ export function targetFor(L) {
 }
 
 /** Difficulty ladder: step s -> (colours, passengers on the circle, bays). Higher = harder. */
-const RINGS = [136]; // the circle is always full (136 passengers): difficulty comes from colours, vehicles and bays, never from an emptier circle
-const LAST = [];
-export const MAX_STEP = 8 + (RINGS.length - 1) + LAST.length; // 21
+const SPLIT_STEPS = 8; // steps 9..16: more and more vehicles get their passengers in TWO groups (the 2nd group arrives later), so they hold a bay half-full
+// the circle is ALWAYS full (136 passengers): difficulty comes from colours, split groups and vehicles, never from an emptier circle
+export const MAX_STEP = 8 + SPLIT_STEPS; // 16
 export function ladder(s, forceBays = 0) {
   s = Math.max(0, Math.min(MAX_STEP, s));
   const nCol = Math.min(10, 2 + s);
-  let ring = 136; let bays = 4;
-  if (s > 8 && s <= 8 + RINGS.length - 1) ring = RINGS[s - 8];
-  else if (s > 8 + RINGS.length - 1) [ring, bays] = LAST[s - 8 - (RINGS.length - 1) - 1];
+  const ring = 136; let bays = 4;
   if (forceBays) bays = Math.min(bays, forceBays);
-  return { nCol, ring, bays };
+  const k = Math.max(0, s - 8);
+  return { nCol, ring, bays, split: k ? 0.12 + 0.1 * k : 0, gap: 2 + Math.floor(k / 3) };
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -132,7 +131,7 @@ export function spec(id, s = 0, t = targetFor(id)) {
   const nCol = Math.max(2, Math.min(lad.nCol, A));
   const window = Math.min(lad.bays - 1, id <= 3 ? 1 : id <= 10 ? 2 : 3);
   const diagFrac = id < 8 ? 0 : Math.min(0.38, 0.12 + p * 0.3);
-  return { A, pax, w: n, h: n, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, ring: lad.ring, bays: lad.bays, challenge: false, target: t.t };
+  return { A, pax, w: n, h: n, tpl, lenMix, diagFrac, tunnels, mysteryFrac, nCol, window, ring: lad.ring, bays: lad.bays, split: lad.split, gap: lad.gap, challenge: false, target: t.t };
 }
 const MAX_VEHICLES_LEVEL = 30;
 
@@ -286,7 +285,17 @@ export function build(id, s, r) {
   const pending = T.slice();
   const F = [];
   while (pending.length) F.push(pending.splice(Math.floor(r() * Math.min(s.window, pending.length)), 1)[0]);
-  const queue = F.map((vi) => colour[vi].repeat(tmp.buses[vi].seats)).join('');
+  // split colour groups: a vehicle takes its first part of passengers now, the rest a few vehicles later => it holds its bay half-full
+  const chunks = F.map((vi) => ({ vi, n: tmp.buses[vi].seats, done: false }));
+  for (let i = 0; i < chunks.length && s.split > 0; i++) {
+    const c = chunks[i];
+    if (c.done || c.n < 12 || r() >= s.split) continue;
+    const n1 = Math.max(4, Math.round(c.n * (0.3 + 0.3 * r())));
+    const at = Math.min(chunks.length, i + 1 + 1 + Math.floor(r() * s.gap));
+    chunks.splice(at, 0, { vi: c.vi, n: c.n - n1, done: true });
+    c.n = n1; c.done = true;
+  }
+  const queue = chunks.map((c) => colour[c.vi].repeat(c.n)).join('');
   return { vehicles, tunnels: chains, queue, plan: T.map((i) => i.toString(36)).join('') };
 }
 
