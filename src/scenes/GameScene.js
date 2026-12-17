@@ -70,7 +70,7 @@ export class GameScene extends Phaser.Scene {
 
     this.input.setTopOnly(true);
     this.tapZone = this.add.zone(0, 0, GAME_W, this.designH).setOrigin(0).setInteractive().setDepth(1);
-    this.tapZone.on('pointerdown', (p) => { this.onTap(p.x, p.y); this.holdSpin(); });
+    this.tapZone.on('pointerdown', (p) => { this.onTap(p.x, p.y); this.holdSpin(p.x, p.y); });
     const stopSpin = () => this.stage.setSpinFast(false);
     this.input.on('pointerup', stopSpin);
     this.input.on('pointerupoutside', stopSpin);
@@ -170,9 +170,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------------ input
-  /** A finger resting anywhere on the play screen (vehicles included) makes the circle spin fast (all levels). */
-  holdSpin() {
+  /** A finger resting anywhere on the play screen EXCEPT on a vehicle makes the circle spin fast (all levels). */
+  holdSpin(x, y) {
     if (this.over || this.paused || this.dead) return;
+    if (this.stage.pick(x, y) >= 0) return; // a tap on a vehicle only sends it away
     this.stage.setSpinFast(true);
   }
 
