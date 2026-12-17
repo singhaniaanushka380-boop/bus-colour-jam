@@ -445,8 +445,6 @@ export class TerminalStage {
     const lot = new THREE.Group();
     lot.position.set(0, 0, lotCZ);
     lg.add(lot);
-    for (let i = 0; i <= w; i++) this._box(lot, 0.025, 0.02, h, theme.grid, i - w / 2, 0.01, 0, { receive: false });
-    for (let j = 0; j <= h; j++) this._box(lot, w, 0.02, 0.025, theme.grid, 0, 0.01, j - h / 2, { receive: false });
 
     // the track art (rails, grass, trees, flowers, rocks) lies flat on the ground, scaled with the crowd area. Pixel -> world
     // mapping was fitted on the art: 65.375 px per unit horizontally, 65 vertically, x = 0 at px 614.75, queue exit z at py 1015.5
