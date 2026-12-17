@@ -38,9 +38,10 @@ const QW = 4; // passengers side by side in the crowd lane (a row of four boards
 const PS = 1.05; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
 const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
-const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
+const IDLE_V = 2; // speed of the circle (world units / s) while nobody is boarding
 const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
 const BOOST_V = 14; // top conveyor speed while passengers are called to the gate
+const HOLD_V = 5; // circle speed while the player keeps a finger on the parking lot
 const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
 const GATE_W = 0.25; // a row that is only this far past the gate still leaves now (otherwise it rides round again)
 const mod = (a, n) => ((a % n) + n) % n;
@@ -444,8 +445,6 @@ export class TerminalStage {
     const lot = new THREE.Group();
     lot.position.set(0, 0, lotCZ);
     lg.add(lot);
-    for (let i = 0; i <= w; i++) this._box(lot, 0.025, 0.02, h, theme.grid, i - w / 2, 0.01, 0, { receive: false });
-    for (let j = 0; j <= h; j++) this._box(lot, w, 0.02, 0.025, theme.grid, 0, 0.01, j - h / 2, { receive: false });
 
     // the track art (rails, grass, trees, flowers, rocks) lies flat on the ground, scaled with the crowd area. Pixel -> world
     // mapping was fitted on the art: 65.375 px per unit horizontally, 65 vertically, x = 0 at px 614.75, queue exit z at py 1015.5
@@ -745,6 +744,27 @@ export class TerminalStage {
   setVip(unlocked, animate) { return unlocked ? this.openBay(VIP_BAY, animate) : Promise.resolve(); }
 
   /** Which bay is under this screen point (design coordinates)? -1 if none. */
+  /** Hold a finger on the parking lot -> the circle spins fast; let go -> it eases back. */
+  setSpinFast(on) { this.spinFast = !!on; }
+
+  /** Is this screen point on the parking lot (the grid where the vehicles wait, empty cells included)? */
+  pickLot(x, y) {
+    if (!this.ok || !this.lg) return false;
+    const R = this.rect;
+    this.raycaster.setFromCamera({ x: ((R.left + (x / GAME_W) * R.width) / R.ww) * 2 - 1, y: -(((R.top + (y / this.designH) * R.height) / R.wh) * 2 - 1) }, this.camera);
+    this.lg.updateMatrixWorld(true);
+    const ray = this.raycaster.ray;
+    const o = this.lg.worldToLocal(ray.origin.clone());
+    const d = this.lg.worldToLocal(ray.origin.clone().add(ray.direction)).sub(o);
+    if (Math.abs(d.y) < 1e-6) return false;
+    const t = -o.y / d.y;
+    if (t <= 0) return false;
+    const px = o.x + d.x * t; const pz = o.z + d.z * t;
+    const { w, h, lotCZ } = this.L;
+    const m = 0.5; // a little margin around the grid
+    return Math.abs(px) <= w / 2 + m && Math.abs(pz - lotCZ) <= h / 2 + m;
+  }
+
   pickBay(x, y) {
     if (!this.ok) return -1;
     const px = -AXZ; const pz = AXX; // sideways unit vector of a bay
@@ -1196,6 +1216,7 @@ export class TerminalStage {
       }
       this.holdUntil = this.t + 0.3;
     } else if (this.t < this.holdUntil) want = CRAWL_V;
+    if (this.spinFast) want = Math.max(want, HOLD_V);
     this.vFlow += (want - this.vFlow) * Math.min(1, dt * (want > this.vFlow ? 6 : 9));
     const adv = this.vFlow * dt;
     const arrived = placed.filter((c) => !c.rec.merging && this._toGate(c.rec.j) <= adv + 1e-4);
