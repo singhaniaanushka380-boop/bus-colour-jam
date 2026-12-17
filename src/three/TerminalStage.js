@@ -38,10 +38,10 @@ const QW = 4; // passengers side by side in the crowd lane (a row of four boards
 const PS = 1.05; // passenger scale (a little bigger than the spacing so the crowd packs tight)
 const PAX_Y = 0.04;
 const POOL_EXTRA = 44; // spare instances for passengers that are running to their vehicle
-const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
+const IDLE_V = 2; // speed of the circle (world units / s) while nobody is boarding
 const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
 const BOOST_V = 14; // top conveyor speed while passengers are called to the gate
-const HOLD_V = 4; // circle speed while the player keeps a finger on the parking lot
+const HOLD_V = 5; // circle speed while the player keeps a finger on the parking lot
 const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
 const GATE_W = 0.25; // a row that is only this far past the gate still leaves now (otherwise it rides round again)
 const mod = (a, n) => ((a % n) + n) % n;
