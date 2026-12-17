@@ -26,13 +26,13 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22' # Capacitor 8 needs Node 22+
 
-      - name: Setup Java 17
+      - name: Setup Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Install Dependencies
         run: npm install
@@ -93,6 +93,44 @@ jobs:
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           grep -q "android.permission.VIBRATE" "$MANIFEST" || sed -i 's#<application#<uses-permission android:name="android.permission.VIBRATE" />\n    <application#' "$MANIFEST"
           grep -n "VIBRATE" "$MANIFEST"
+
+      - name: Target Android 16 (API 36) and keep the game out of the system bars
+        run: |
+          # Capacitor 8 already ships compileSdk/targetSdk 36; this makes sure (and fails the build if it ever is not 36)
+          VARS="android/variables.gradle"
+          sed -i -E 's/compileSdkVersion *= *[0-9]+/compileSdkVersion = 36/; s/targetSdkVersion *= *[0-9]+/targetSdkVersion = 36/' "$VARS"
+          cat "$VARS"
+          grep -Eq 'compileSdkVersion *= *36' "$VARS" && grep -Eq 'targetSdkVersion *= *36' "$VARS" || { echo "::error::compileSdk/targetSdk is not 36"; exit 1; }
+          # From target 35 on Android draws apps edge-to-edge (behind status / navigation bar). Pad the app by the system-bar and
+          # cut-out insets, so the HUD is never hidden; the padded edge shows the dark colour of the splash.
+          ACT=$(find android/app/src/main/java -name MainActivity.java | head -n 1)
+          PKG=$(grep -m1 '^package ' "$ACT" | sed 's/package \(.*\);/\1/')
+          cat > "$ACT" <<JAVA
+          package $PKG;
+
+          import android.graphics.Color;
+          import android.os.Bundle;
+          import android.view.View;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  View root = findViewById(android.R.id.content);
+                  root.setBackgroundColor(Color.parseColor("#030120"));
+                  ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                      Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                      v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                      return WindowInsetsCompat.CONSUMED;
+                  });
+              }
+          }
+          JAVA
+          cat "$ACT"
 
       - name: Sync Capacitor
         run: npx cap sync android
