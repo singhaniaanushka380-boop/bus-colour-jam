@@ -41,7 +41,7 @@ const POOL_EXTRA = 44; // spare instances for passengers that are running to the
 const IDLE_V = 1.7; // speed of the circle (world units / s) while nobody is boarding
 const MERGE_T = 0.45; // seconds an arm passenger takes to step onto the moving circle
 const BOOST_V = 14; // top conveyor speed while passengers are called to the gate
-const HOLD_V = 9; // circle speed while the player keeps a finger on the parking bays
+const HOLD_V = 9; // circle speed while the player keeps a finger on the parking lot
 const CRAWL_V = 0.7; // while a vehicle is being boarded the conveyor creeps so the whole colour run can reach the gate
 const GATE_W = 0.25; // a row that is only this far past the gate still leaves now (otherwise it rides round again)
 const mod = (a, n) => ((a % n) + n) % n;
@@ -746,8 +746,26 @@ export class TerminalStage {
   setVip(unlocked, animate) { return unlocked ? this.openBay(VIP_BAY, animate) : Promise.resolve(); }
 
   /** Which bay is under this screen point (design coordinates)? -1 if none. */
-  /** Hold a finger on the parking bays -> the circle spins fast; let go -> it eases back. */
+  /** Hold a finger on the parking lot -> the circle spins fast; let go -> it eases back. */
   setSpinFast(on) { this.spinFast = !!on; }
+
+  /** Is this screen point on the parking lot (the grid where the vehicles wait, empty cells included)? */
+  pickLot(x, y) {
+    if (!this.ok || !this.lg) return false;
+    const R = this.rect;
+    this.raycaster.setFromCamera({ x: ((R.left + (x / GAME_W) * R.width) / R.ww) * 2 - 1, y: -(((R.top + (y / this.designH) * R.height) / R.wh) * 2 - 1) }, this.camera);
+    this.lg.updateMatrixWorld(true);
+    const ray = this.raycaster.ray;
+    const o = this.lg.worldToLocal(ray.origin.clone());
+    const d = this.lg.worldToLocal(ray.origin.clone().add(ray.direction)).sub(o);
+    if (Math.abs(d.y) < 1e-6) return false;
+    const t = -o.y / d.y;
+    if (t <= 0) return false;
+    const px = o.x + d.x * t; const pz = o.z + d.z * t;
+    const { w, h, lotCZ } = this.L;
+    const m = 0.5; // a little margin around the grid
+    return Math.abs(px) <= w / 2 + m && Math.abs(pz - lotCZ) <= h / 2 + m;
+  }
 
   pickBay(x, y) {
     if (!this.ok) return -1;

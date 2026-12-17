@@ -170,11 +170,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------------ input
-  /** A finger resting on the parking bays makes the circle spin fast (all levels). */
+  /** A finger resting anywhere on the parking lot (where the vehicles wait) makes the circle spin fast (all levels). */
   holdSpin(x, y) {
     if (this.over || this.paused || this.dead) return;
-    const bay = this.stage.pickBay(x, y);
-    if (bay >= 0 && bayOpen(this.state, bay)) this.stage.setSpinFast(true);
+    if (this.stage.pickLot(x, y)) this.stage.setSpinFast(true);
   }
 
   onTap(x, y) {
