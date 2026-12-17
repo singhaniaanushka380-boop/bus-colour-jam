@@ -70,7 +70,11 @@ export class GameScene extends Phaser.Scene {
 
     this.input.setTopOnly(true);
     this.tapZone = this.add.zone(0, 0, GAME_W, this.designH).setOrigin(0).setInteractive().setDepth(1);
-    this.tapZone.on('pointerdown', (p) => this.onTap(p.x, p.y));
+    this.tapZone.on('pointerdown', (p) => { this.onTap(p.x, p.y); this.holdSpin(p.x, p.y); });
+    const stopSpin = () => this.stage.setSpinFast(false);
+    this.input.on('pointerup', stopSpin);
+    this.input.on('pointerupoutside', stopSpin);
+    this.game.events.on('blur', stopSpin);
 
     this.hud = new HUD(this, this.level, {
       onPause: () => this.openPause(),
@@ -89,6 +93,8 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => {
       offInv();
       this.dead = true;
+      this.stage.setSpinFast(false);
+      this.game.events.off('blur', stopSpin);
       this.token++;
       this.hud?.destroy();
       this.stage.anim.clear();
@@ -164,6 +170,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------------ input
+  /** A finger resting on the parking bays makes the circle spin fast (all levels). */
+  holdSpin(x, y) {
+    if (this.over || this.paused || this.dead) return;
+    const bay = this.stage.pickBay(x, y);
+    if (bay >= 0 && bayOpen(this.state, bay)) this.stage.setSpinFast(true);
+  }
+
   onTap(x, y) {
     if (this.busy || this.over || this.paused || this.dead) return;
     const bay = this.stage.pickBay(x, y);
