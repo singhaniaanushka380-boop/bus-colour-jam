@@ -7,7 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
-import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
+import { buildCrowd, buildRing, ringPose, ringArc, slotOf, stageOf } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, remainingQueue, RING_SEATS, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -88,7 +88,10 @@ const THEMES = [
   { name: 'snow', sky: 0xe3f1ff, top: 0x74dd24, low: 0xe3ecf6, grid: 0xcad7e6, bush: 0x4a9a74, path: 0xffffff, shelter: true },
 ];
 
-let artTexCache = null;
+// ring shape / track art / ground colour per stage (see VARIANTS in crowdLayout.js); stage 0 is the hand-made classic art
+const ART_FILES = ['ground_track.webp', 'ground_track_1.webp', 'ground_track_2.webp', 'ground_track_3.webp', 'ground_track_4.webp'];
+const STAGE_GROUND = [0x67f905, 0xf5a87a, 0xd6ebfa, 0x212659, 0xedc985];
+const artTexCache = [];
 const v3 = (x, y, z) => new THREE.Vector3(x, y, z);
 const heading = (dx, dz) => Math.atan2(-dz, dx);
 function smoothPath(pts, radius = 0.6, steps = 7) {
@@ -419,7 +422,8 @@ export class TerminalStage {
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
     const cs = ((Rr + 0.4) / 8.3) * CROWD_K; // CROWD_K < 1: the whole crowd area (track art, ring, passengers) shrinks together, proportions unchanged
-    const crowd = buildCrowd(cs, Q_BOT);
+    const stage = stageOf(level.id);
+    const crowd = buildCrowd(cs, Q_BOT, stage);
     const { cz, lanes, along } = crowd;
     const ring = buildRing(crowd, cs);
     if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
@@ -433,7 +437,7 @@ export class TerminalStage {
     this.lg = lg;
     this.scene.add(lg);
     this.scene.background.setHex(theme.sky);
-    this.ground.material.color.setHex(0x67f905); // the lime of the track art
+    this.ground.material.color.setHex(STAGE_GROUND[stage]); // the ground round the track art has the art's own colour (stage 0: its lime)
 
     // the world: themed ground behind, asphalt road band with the bays, pavement for the parking grid
     const roadTop = ROAD_TOP;
@@ -449,12 +453,12 @@ export class TerminalStage {
     // the track art (rails, grass, trees, flowers, rocks) lies flat on the ground, scaled with the crowd area. Pixel -> world
     // mapping was fitted on the art: 65.375 px per unit horizontally, 65 vertically, x = 0 at px 614.75, queue exit z at py 1015.5
     const ART = { w: 1230, h: 1045, ax: 65.375, az: 65, bx: 614.75, bz: 1015.5 };
-    if (!artTexCache) {
-      artTexCache = new THREE.TextureLoader().load('assets/ground_track.webp'); // loaded once, kept for the session
-      artTexCache.colorSpace = THREE.SRGBColorSpace;
-      artTexCache.anisotropy = 4;
+    if (!artTexCache[stage]) {
+      artTexCache[stage] = new THREE.TextureLoader().load(`assets/${ART_FILES[stage]}`); // each loaded once, kept for the session
+      artTexCache[stage].colorSpace = THREE.SRGBColorSpace;
+      artTexCache[stage].anisotropy = 4;
     }
-    const artTex = artTexCache;
+    const artTex = artTexCache[stage];
     const art = new THREE.Mesh(
       new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
       new THREE.MeshLambertMaterial({ map: artTex }),

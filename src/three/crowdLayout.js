@@ -2,19 +2,44 @@
 // neck at the bottom, a long "U" channel on each side (an arm rising to the top corner and bending into the ring) and a band over
 // the top of the ring. Everything is 4 passengers wide. Units are world units; `cs` scales the whole thing with the screen width.
 const PI = Math.PI;
+const RING_ROWS = 34;
+const STEP = 0.5; // degrees between outline points (squarer rings need many points on their straight parts)
 const RAD = PI / 180;
 
 export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 7.1, JOIN_A: 80, RING_KX: 1.3, JOIN_PHI: 38, BAND_A: 78 };
 
-export function buildCrowd(cs, qBot) {
-  const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
+/**
+ * Five ring shapes, one per stage. Same rules and topology everywhere (4 tracks, two arms, a gate at the bottom); only the outline
+ * changes: N is the "squareness" of the ring (2 = ellipse, > 2 squarer, < 2 pointier), ISL_X / ISL_Z the size of the island.
+ */
+export const VARIANTS = [
+  { name: 'Classic', N: 2, ISL_X: 2.85, ISL_Z: 1.07 },
+  { name: 'Racetrack', N: 3.4, ISL_X: 2.95, ISL_Z: 0.95 },
+  { name: 'Round', N: 2, ISL_X: 2.2, ISL_Z: 1.75 },
+  { name: 'Block', N: 5, ISL_X: 2.7, ISL_Z: 1.15 },
+  { name: 'Diamond', N: 1.55, ISL_X: 3.0, ISL_Z: 1.3 },
+];
+/** Stage 0..4 of a level (matches the difficulty tiers). */
+export function stageOf(id) {
+  return id <= 20 ? 0 : id <= 100 ? 1 : id <= 300 ? 2 : id <= 600 ? 3 : 4;
+}
+// point on the (super)ellipse of radii rx, rz at angle a (degrees, 0 = top, clockwise), centre (0, cz)
+function sup(N, rx, rz, a, cz, sgn = 1) {
+  const s = Math.sin(a * RAD); const c = Math.cos(a * RAD);
+  const e = 2 / N;
+  return [sgn * rx * Math.sign(s) * Math.abs(s) ** e, cz - rz * Math.sign(c) * Math.abs(c) ** e];
+}
+
+export function buildCrowd(cs, qBot, variant = 0) {
+  const V = VARIANTS[variant] || VARIANTS[0]; const N = V.N;
+  const LW = BASE.LANE_W * cs; const IX = V.ISL_X * cs; const IZ = V.ISL_Z * cs;
   const cz = qBot - BASE.RING_DROP * cs;
   const along = BASE.ALONG * cs;
   const OX = IX + LW * BASE.RING_KX + 0.2 * cs; const OZ = IZ + LW + 0.2 * cs;
   const qs = [0, 1, 2, 3].map((k) => ((k + 0.5) / 4) * LW);
   const ring = (rx, rz, sgn, a0, a1, step) => {
     const o = [];
-    for (let a = a0; step < 0 ? a >= a1 : a <= a1; a += step) o.push([sgn * rx * Math.sin(a * RAD), cz - rz * Math.cos(a * RAD)]);
+    for (let a = a0; step < 0 ? a >= a1 : a <= a1; a += step) o.push(sup(N, rx, rz, a, cz, sgn));
     return o;
   };
   const bez = (p0, p1, p2, p3, n) => {
@@ -32,10 +57,12 @@ export function buildCrowd(cs, qBot) {
     return { pts, cum, len: cum[cum.length - 1], tracks };
   };
   // ---- the two U lanes: exit -> ring bottom -> bend out -> up the arm
+  // all four tracks start at the same angle, where the middle track is +-0.55 cs from the centre line (an ellipse: the classic 174 degrees)
+  const startA = N === 2 ? 174 : 180 - Math.asin(Math.min(1, (0.55 * cs) / (IX + LW * BASE.RING_KX * 0.5)) ** (N / 2)) / RAD;
   const armLanes = [-1, 1].map((sgn) => {
     const joinIdx = [];
     const tracks = qs.map((q) => {
-      const o = ring(IX + q * BASE.RING_KX, IZ + q, sgn, 174, BASE.JOIN_A, -2);
+      const o = ring(IX + q * BASE.RING_KX, IZ + q, sgn, startA, BASE.JOIN_A, -STEP);
       joinIdx.push(o.length - 1);
       const p0 = o[o.length - 1];
       const pr = o[o.length - 2];
@@ -56,7 +83,7 @@ export function buildCrowd(cs, qBot) {
     return ln;
   });
   // ---- band over the top of the ring (front = its left end)
-  const bandTracks = qs.map((q) => ring(IX + q * BASE.RING_KX, IZ + q, 1, -BASE.BAND_A, BASE.BAND_A, 2));
+  const bandTracks = qs.map((q) => ring(IX + q * BASE.RING_KX, IZ + q, 1, -BASE.BAND_A, BASE.BAND_A, STEP));
   const band = finish(bandTracks);
   band.sgn = 0;
   const lanes = [...armLanes, band];
@@ -81,7 +108,7 @@ export function buildCrowd(cs, qBot) {
     const dx = A[k][0] - B[k][0]; const dz = A[k][1] - B[k][1]; const l = Math.hypot(dx, dz) || 1;
     return [A[k][0] + (dx / l) * d, A[k][1] + (dz / l) * d];
   };
-  push(rails, ring(IX - 0.14 * cs, IZ - 0.14 * cs, 1, 0, 360, 4), true); // island
+  push(rails, ring(IX - 0.14 * cs, IZ - 0.14 * cs, 1, 0, 360, STEP * 2), true); // island
   const basin = []; // the basin-side walls of the arms (used to close the ring rim)
   armLanes.forEach((ln) => {
     const t0 = ln.tracks[0]; const t3 = ln.tracks[3];
@@ -92,7 +119,7 @@ export function buildCrowd(cs, qBot) {
     });
     push(rails, run); // outer wall: ring bottom -> bend -> arm
     // basin-side wall of the arm: only the part outside the ring, so the circle itself stays open
-    const out = (p) => ((p[0] / (OX + 0.9 * cs)) ** 2 + ((p[1] - cz) / (OZ + 0.9 * cs)) ** 2) > 1;
+    const out = (p) => (Math.abs(p[0] / (OX + 0.9 * cs)) ** N + Math.abs((p[1] - cz) / (OZ + 0.9 * cs)) ** N) > 1;
     let k0 = ln.join;
     while (k0 < t0.length - 1 && !out(edge(t0, t3, k0, 0.3 * cs))) k0++;
     const inner = t0.slice(k0).map((_, k) => edge(t0, t3, k + k0, 0.3 * cs));
@@ -101,8 +128,8 @@ export function buildCrowd(cs, qBot) {
   // rim over the top of the ring: stops where it meets an arm wall
   const rim = (sgn) => {
     const o = [];
-    for (let a = 0; a <= 130; a += 2) {
-      const p = [sgn * OX * Math.sin(a * RAD), cz - OZ * Math.cos(a * RAD)];
+    for (let a = 0; a <= 130; a += STEP) {
+      const p = sup(N, OX, OZ, a, cz, sgn);
       if (a > BASE.JOIN_A - 30) break; // open where the arms come in
       o.push(p);
     }
@@ -113,7 +140,7 @@ export function buildCrowd(cs, qBot) {
   push(rails, [...basin[0].slice().reverse(), ...rl, ...rr.slice(1), ...basin[1]]);
   push(rails, [[-1.25 * cs, cz + IZ + LW + 0.15 * cs], [-1.25 * cs, qBot + 0.4]]);
   push(rails, [[1.25 * cs, cz + IZ + LW + 0.15 * cs], [1.25 * cs, qBot + 0.4]]);
-  return { cz, lanes, rails, along, LW, IX, IZ, zTop: cz - BASE.ARM_TOP * cs, half: BASE.ARM_X * cs + LW + 0.3 * cs };
+  return { variant, N, cz, lanes, rails, along, LW, IX, IZ, zTop: cz - BASE.ARM_TOP * cs, half: BASE.ARM_X * cs + LW + 0.3 * cs };
 }
 
 /** World position (x, z) and heading of slot k (0 = front) of a lane: rows of four, one passenger per track, snake order. */
@@ -139,11 +166,11 @@ export function slotOf(crowd, cs, lane, k, QW = 4) {
  * arm's queue starts (just clear of the ring) and where an arm's front passenger steps onto each track (`entries`).
  */
 export function buildRing(crowd, cs) {
-  const { cz, IX, IZ, LW, along } = crowd;
+  const { cz, IX, IZ, LW, along, N = 2 } = crowd;
   const qs = [0, 1, 2, 3].map((k) => ((k + 0.5) / 4) * LW);
   const tracks = qs.map((q) => {
     const o = [];
-    for (let a = 0; a <= 360; a += 2) o.push([(IX + q * BASE.RING_KX) * Math.sin(a * RAD), cz - (IZ + q) * Math.cos(a * RAD)]);
+    for (let a = 0; a <= 360; a += STEP) o.push(sup(N, IX + q * BASE.RING_KX, IZ + q, a, cz));
     return o;
   });
   const lens = (poly) => { const c = [0]; for (let i = 1; i < poly.length; i++) c.push(c[i - 1] + Math.hypot(poly[i][0] - poly[i - 1][0], poly[i][1] - poly[i - 1][1])); return c; };
@@ -151,7 +178,7 @@ export function buildRing(crowd, cs) {
   const tlen = tcum.map((c) => c[c.length - 1]);
   // rows of four side by side (one passenger per track, on the same radial line): every track holds the same number of rows,
   // so the rows stay together all the way round (the outer tracks just have wider gaps between their passengers)
-  const rows = Math.floor(tlen[1] / (0.55 * cs));
+  const rows = RING_ROWS; // always 34 rows of four = 136 seats (the rules rely on it); a bigger ring just spaces the rows a little wider
   const tp = tlen.map((l) => l / rows);
   const seats = [];
   for (let i = 0; i < rows; i++) for (let t = 0; t < 4; t++) seats.push({ t, i, base: tlen[t] * 0.44 });
