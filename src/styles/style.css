@@ -111,3 +111,15 @@ noscript {
 @media (prefers-reduced-motion: reduce) {
   #boot-splash .spinner { animation-duration: 2.4s; }
 }
+
+/* ---- "Update available" prompt (UpdateManager.js) ---- */
+.update-wrap { position: fixed; inset: 0; z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(8, 4, 40, 0.72); backdrop-filter: blur(3px); font-family: "Trebuchet MS", "Arial Rounded MT Bold", "Segoe UI", Roboto, Arial, sans-serif; }
+.update-card { width: min(340px, 100%); box-sizing: border-box; padding: 22px 20px 18px; border-radius: 22px; text-align: center; color: #fff; background: linear-gradient(180deg, #3b2bb5, #25186f); border: 3px solid #ffd23f; box-shadow: 0 10px 34px rgba(0, 0, 0, 0.5); animation: update-pop 0.28s ease-out; }
+.update-icon { font-size: 40px; line-height: 1; margin-bottom: 6px; }
+.update-card h2 { margin: 0 0 8px; font-size: 24px; color: #ffd23f; }
+.update-card p { margin: 0 0 16px; font-size: 15px; line-height: 1.4; opacity: 0.95; }
+.update-card button { display: block; width: 100%; box-sizing: border-box; border: 0; border-radius: 16px; font: inherit; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+.update-go { padding: 14px; font-size: 19px; color: #3a2a00; background: linear-gradient(180deg, #ffe066, #ffb515); box-shadow: 0 4px 0 #b57d00; }
+.update-go:active { transform: translateY(3px); box-shadow: 0 1px 0 #b57d00; }
+.update-later { margin-top: 10px; padding: 8px; font-size: 14px; color: #c9c2ff; background: transparent; }
+@keyframes update-pop { from { transform: scale(0.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
