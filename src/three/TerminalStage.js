@@ -21,7 +21,7 @@ export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const CROWD_K = 1.0; // scale of the green crowd area relative to the screen width
+const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const NOSE_Z = -3.9 - UP; // north end of the bays
 const BAY_LEN = 2.4;
