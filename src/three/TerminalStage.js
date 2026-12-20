@@ -16,7 +16,7 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 124, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 112, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
@@ -349,7 +349,7 @@ export class TerminalStage {
       const b = bbox();
       // spare vertical room goes mostly to the bottom: the crowd starts right under the HUD
       const total = Math.max(0, (u.top - b.maxY) + (b.minY - u.bottom));
-      const wanted = u.top - 0.1 * total - (b.maxY - b.minY) / 2;
+      const wanted = u.top - 0 * total - (b.maxY - b.minY) / 2;
       const dy = (b.minY + b.maxY) / 2 - wanted;
       const H = dist * Math.tan((CAMERA.fov * PI) / 360);
       target.addScaledVector(up, dy * H);
