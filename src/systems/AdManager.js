@@ -10,10 +10,42 @@ class AdManager {
     this.interstitialId = 'ca-app-pub-4689051548603672/3714158845';
     this.rewardedId = 'ca-app-pub-4689051548603672/5425328787';
     this.appOpenId = 'ca-app-pub-4689051548603672/1444744804';
+    this.canRequestAds = true;       // false only where consent is required and the player has not given it
+    this.privacyOptions = false;     // true where Google requires an "ad / privacy settings" entry the player can reopen
+  }
+
+  /**
+   * Google's consent form (UMP): asks players in the EEA / UK (and wherever else the law needs it) before any ad is requested.
+   * It never blocks the game: if anything goes wrong we carry on and the SDK itself serves only what the consent state allows.
+   */
+  async gatherConsent() {
+    try {
+      let info = await AdMob.requestConsentInfo({ debugGeography: undefined, testDeviceIdentifiers: ADMOB_TEST_DEVICES, tagForUnderAgeOfConsent: false });
+      if (info && info.isConsentFormAvailable && info.status === 'REQUIRED') info = await AdMob.showConsentForm();
+      if (info) {
+        this.canRequestAds = typeof info.canRequestAds === 'boolean' ? info.canRequestAds : info.status !== 'REQUIRED';
+        this.privacyOptions = info.privacyOptionsRequirementStatus === 'REQUIRED';
+      }
+    } catch (e) { /* web browser, or consent info unavailable: carry on */ }
+  }
+
+  /** True where the player must be able to change their ad choices (shown as "Ad settings" in Settings). */
+  privacyOptionsRequired() { return this.privacyOptions; }
+
+  /** Reopens Google's privacy-choices form. */
+  async showPrivacyOptions() {
+    try {
+      if (typeof AdMob.showPrivacyOptionsForm === 'function') await AdMob.showPrivacyOptionsForm();
+      else await AdMob.showConsentForm();
+      const info = await AdMob.requestConsentInfo({ testDeviceIdentifiers: ADMOB_TEST_DEVICES, tagForUnderAgeOfConsent: false });
+      if (info && typeof info.canRequestAds === 'boolean') this.canRequestAds = info.canRequestAds;
+    } catch (e) { /* ignore */ }
   }
 
   async init() {
     if (this.isInitialized) return;
+    await this.gatherConsent(); // before the first ad is requested
+    if (!this.canRequestAds) return; // consent is required here and was not given: no ads (the game itself still works)
     try {
       await AdMob.initialize({
         initializeForTesting: false,
