@@ -16,12 +16,12 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 90, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 70, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const LOT_K = 1.3; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
+const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
 const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const NOSE_Z = -3.9 - UP; // north end of the bays
