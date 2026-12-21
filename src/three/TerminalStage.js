@@ -24,7 +24,8 @@ const PI = Math.PI;
 const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
 const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
-const NOSE_Z = -3.9 - UP; // north end of the bays
+const BAY_DROP = 0.6; // the row of bays sits this much further down on the asphalt
+const NOSE_Z = -3.9 - UP + BAY_DROP; // north end of the bays
 const BAY_LEN = 2.4;
 const BAY_W = 1.25;
 const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
