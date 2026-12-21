@@ -464,9 +464,6 @@ export class TerminalStage {
     art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
     art.receiveShadow = true;
     lg.add(art);
-    // little white gate booth at the edge of the road
-    this._box(lg, 1.0, 0.75, 0.7, 0xf4f6fb, 2.3, 0.37, ROAD_Z + 0.55, { shadow: true });
-    this._box(lg, 1.12, 0.1, 0.82, 0x8a93a8, 2.3, 0.8, ROAD_Z + 0.55, { shadow: true });
 
     // 4 active bays, the VIP bay (leftmost) and three green "+" slots: thin rounded outlines painted on the asphalt
     this.bayFrames = [];
