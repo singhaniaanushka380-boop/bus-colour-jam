@@ -28,7 +28,7 @@ const BAY_DROP = 0.6; // the row of bays sits this much further down on the asph
 const NOSE_Z = -3.9 - UP + BAY_DROP; // north end of the bays
 const BAY_LEN = 2.4;
 const BAY_W = 1.05;
-const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
+const BAY_STEP = 1.58; // centre-to-centre distance of neighbouring bays
 const TILT = (-18 * PI) / 180; // every bay leans 18 degrees (top end to the right)
 const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
 const AXZ = -Math.cos(TILT);
@@ -123,8 +123,9 @@ function bayTexture(key) {
   const vip = key === 'vip';
   if (bayTex[key]) return bayTex[key];
   const c = document.createElement('canvas');
-  c.width = 128; c.height = 292;
+  c.width = 384; c.height = 876; // 3x the drawing size: crisp, smooth edges even on big phone screens
   const g = c.getContext('2d');
+  g.scale(3, 3);
   const x = 7; const y = 7; const w = 114; const h = 278; const r = 30;
   // slate fill inside the outline
   g.fillStyle = 'rgba(40,48,80,0.38)';
@@ -160,6 +161,7 @@ function bayTexture(key) {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8; // stays sharp at the slanted camera angle
   bayTex[key] = t;
   return t;
 }
