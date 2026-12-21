@@ -16,18 +16,20 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 124, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 70, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
-const CROWD_K = 0.8; // scale of the green crowd area relative to the screen width
+const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
+const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
-const NOSE_Z = -3.9 - UP; // north end of the bays
+const BAY_DROP = 0.6; // the row of bays sits this much further down on the asphalt
+const NOSE_Z = -3.9 - UP + BAY_DROP; // north end of the bays
 const BAY_LEN = 2.4;
 const BAY_W = 1.05;
-const BAY_STEP = 1.45; // centre-to-centre distance of neighbouring bays
-const TILT = (18 * PI) / 180; // every bay leans 18 degrees (top end to the left)
+const BAY_STEP = 1.58; // centre-to-centre distance of neighbouring bays
+const TILT = (-18 * PI) / 180; // every bay leans 18 degrees (top end to the right)
 const AXX = -Math.sin(TILT); // unit vector along a bay, pointing at its nose
 const AXZ = -Math.cos(TILT);
 const ROAD_Z = -0.7 - UP; // road in front of the bays
@@ -121,8 +123,9 @@ function bayTexture(key) {
   const vip = key === 'vip';
   if (bayTex[key]) return bayTex[key];
   const c = document.createElement('canvas');
-  c.width = 128; c.height = 292;
+  c.width = 384; c.height = 876; // 3x the drawing size: crisp, smooth edges even on big phone screens
   const g = c.getContext('2d');
+  g.scale(3, 3);
   const x = 7; const y = 7; const w = 114; const h = 278; const r = 30;
   // slate fill inside the outline
   g.fillStyle = 'rgba(40,48,80,0.38)';
@@ -158,6 +161,7 @@ function bayTexture(key) {
   }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8; // stays sharp at the slanted camera angle
   bayTex[key] = t;
   return t;
 }
@@ -347,9 +351,9 @@ export class TerminalStage {
       dist = hi;
       place();
       const b = bbox();
-      // spare vertical room goes mostly to the bottom: the crowd starts right under the HUD like the reference
+      // spare vertical room goes mostly to the bottom: the crowd starts right under the HUD
       const total = Math.max(0, (u.top - b.maxY) + (b.minY - u.bottom));
-      const wanted = u.top - 0.3 * total - (b.maxY - b.minY) / 2;
+      const wanted = u.top - 0 * total - (b.maxY - b.minY) / 2;
       const dy = (b.minY + b.maxY) / 2 - wanted;
       const H = dist * Math.tan((CAMERA.fov * PI) / 360);
       target.addScaledVector(up, dy * H);
@@ -414,8 +418,8 @@ export class TerminalStage {
     this._clearLevel();
     this.level = level;
     const { w, h } = level;
-    const lotCZ = ROAD_Z + 0.9 + h / 2;
-    const Rr = Math.max(w / 2 + 1.5, 6.1);
+    const lotCZ = ROAD_Z + 0.9 + (h * LOT_K) / 2;
+    const Rr = Math.max((w * LOT_K) / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
     const cs = ((Rr + 0.4) / 8.3) * CROWD_K; // CROWD_K < 1: the whole crowd area (track art, ring, passengers) shrinks together, proportions unchanged
@@ -424,7 +428,7 @@ export class TerminalStage {
     const ring = buildRing(crowd, cs);
     if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
+      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, ring, theme,
     };
@@ -462,9 +466,6 @@ export class TerminalStage {
     art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
     art.receiveShadow = true;
     lg.add(art);
-    // little white gate booth at the edge of the road
-    this._box(lg, 1.0, 0.75, 0.7, 0xf4f6fb, 2.3, 0.37, ROAD_Z + 0.55, { shadow: true });
-    this._box(lg, 1.12, 0.1, 0.82, 0x8a93a8, 2.3, 0.8, ROAD_Z + 0.55, { shadow: true });
 
     // 4 active bays, the VIP bay (leftmost) and three green "+" slots: thin rounded outlines painted on the asphalt
     this.bayFrames = [];
@@ -490,6 +491,7 @@ export class TerminalStage {
       const gar = buildGarage();
       gar.position.set(pos.x, 0, pos.z);
       gar.rotation.y = heading(head.dx, head.dy);
+      gar.scale.setScalar(LOT_K);
       lg.add(gar);
       this.garages.push(gar);
     });
@@ -687,7 +689,7 @@ export class TerminalStage {
 
   // ------------------------------------------------------------------ positions
   lotToWorld(lx, lz) {
-    return { x: lx, z: this.L.lotCZ + lz };
+    return { x: lx * LOT_K, z: this.L.lotCZ + lz * LOT_K };
   }
   parkScale(len) { return Math.min(1, (BAY_LEN - 0.25) / len); }
   /** Distance from the bay's centre back along its axis to a parked vehicle's centre (negative = towards the nose). */
@@ -762,7 +764,7 @@ export class TerminalStage {
     const px = o.x + d.x * t; const pz = o.z + d.z * t;
     const { w, h, lotCZ } = this.L;
     const m = 0.5; // a little margin around the grid
-    return Math.abs(px) <= w / 2 + m && Math.abs(pz - lotCZ) <= h / 2 + m;
+    return Math.abs(px) <= (w * LOT_K) / 2 + m && Math.abs(pz - lotCZ) <= (h * LOT_K) / 2 + m;
   }
 
   pickBay(x, y) {
@@ -794,8 +796,8 @@ export class TerminalStage {
       e.obj.glow(0, 0);
       e.obj.setColor(state.col[i]);
       e.obj.setRevealed(isRevealed(lvl, state, i));
-      g.scale.set(1, 1, 1);
-      g.userData.ps = 1;
+      g.scale.setScalar(LOT_K);
+      g.userData.ps = LOT_K;
       g.visible = true;
       const bay = state.bayBus.indexOf(i);
       if (bay >= 0) {
@@ -964,8 +966,8 @@ export class TerminalStage {
     const b = this.level.buses[i];
     const pose = this.busLotPose(i);
     const g = e.obj.group;
-    const sx = pose.x - pose.wdx * b.len;
-    const sz = pose.z - pose.wdz * b.len;
+    const sx = pose.x - pose.wdx * b.len * LOT_K;
+    const sz = pose.z - pose.wdz * b.len * LOT_K;
     g.position.set(sx, 0, sz);
     g.rotation.y = pose.rot;
     g.visible = true;
