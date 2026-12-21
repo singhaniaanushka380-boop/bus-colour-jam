@@ -21,6 +21,7 @@ export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
+const LOT_K = 1.3; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
 const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const NOSE_Z = -3.9 - UP; // north end of the bays
@@ -414,8 +415,8 @@ export class TerminalStage {
     this._clearLevel();
     this.level = level;
     const { w, h } = level;
-    const lotCZ = ROAD_Z + 0.9 + h / 2;
-    const Rr = Math.max(w / 2 + 1.5, 6.1);
+    const lotCZ = ROAD_Z + 0.9 + (h * LOT_K) / 2;
+    const Rr = Math.max((w * LOT_K) / 2 + 1.5, 6.1);
     const theme = THEMES[(level.id * 5 + Math.floor(level.id / 4)) % THEMES.length];
     // the crowd area (ring, U lanes, band) scales with the screen width
     const cs = ((Rr + 0.4) / 8.3) * CROWD_K; // CROWD_K < 1: the whole crowd area (track art, ring, passengers) shrinks together, proportions unchanged
@@ -424,7 +425,7 @@ export class TerminalStage {
     const ring = buildRing(crowd, cs);
     if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + h / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
+      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, ring, theme,
     };
@@ -490,6 +491,7 @@ export class TerminalStage {
       const gar = buildGarage();
       gar.position.set(pos.x, 0, pos.z);
       gar.rotation.y = heading(head.dx, head.dy);
+      gar.scale.setScalar(LOT_K);
       lg.add(gar);
       this.garages.push(gar);
     });
@@ -687,7 +689,7 @@ export class TerminalStage {
 
   // ------------------------------------------------------------------ positions
   lotToWorld(lx, lz) {
-    return { x: lx, z: this.L.lotCZ + lz };
+    return { x: lx * LOT_K, z: this.L.lotCZ + lz * LOT_K };
   }
   parkScale(len) { return Math.min(1, (BAY_LEN - 0.25) / len); }
   /** Distance from the bay's centre back along its axis to a parked vehicle's centre (negative = towards the nose). */
@@ -762,7 +764,7 @@ export class TerminalStage {
     const px = o.x + d.x * t; const pz = o.z + d.z * t;
     const { w, h, lotCZ } = this.L;
     const m = 0.5; // a little margin around the grid
-    return Math.abs(px) <= w / 2 + m && Math.abs(pz - lotCZ) <= h / 2 + m;
+    return Math.abs(px) <= (w * LOT_K) / 2 + m && Math.abs(pz - lotCZ) <= (h * LOT_K) / 2 + m;
   }
 
   pickBay(x, y) {
@@ -794,8 +796,8 @@ export class TerminalStage {
       e.obj.glow(0, 0);
       e.obj.setColor(state.col[i]);
       e.obj.setRevealed(isRevealed(lvl, state, i));
-      g.scale.set(1, 1, 1);
-      g.userData.ps = 1;
+      g.scale.setScalar(LOT_K);
+      g.userData.ps = LOT_K;
       g.visible = true;
       const bay = state.bayBus.indexOf(i);
       if (bay >= 0) {
@@ -964,8 +966,8 @@ export class TerminalStage {
     const b = this.level.buses[i];
     const pose = this.busLotPose(i);
     const g = e.obj.group;
-    const sx = pose.x - pose.wdx * b.len;
-    const sz = pose.z - pose.wdz * b.len;
+    const sx = pose.x - pose.wdx * b.len * LOT_K;
+    const sz = pose.z - pose.wdz * b.len * LOT_K;
     g.position.set(sx, 0, sz);
     g.rotation.y = pose.rot;
     g.visible = true;
