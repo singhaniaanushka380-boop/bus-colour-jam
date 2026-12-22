@@ -157,18 +157,21 @@ export function buildRing(crowd, cs) {
   for (let i = 0; i < rows; i++) for (let t = 0; t < 4; t++) seats.push({ t, i, base: tlen[t] * 0.44 });
   const ring = { tracks, tcum, tlen, tp, seats, rows, flowLen: tlen[1], entries: [], armRows: [] };
   // each arm's queue starts a little way up the bend, so the front passenger can step onto the ring
-  const clear = 0.12 * cs; // keep arm passengers this far from every ring track
+  const clear = 0.5 * cs; // keep waiting arm passengers at least this far from every ring track (a passenger is ~0.42 cs wide)
   const dense = [];
   tracks.forEach((t) => t.forEach((p) => dense.push(p)));
   crowd.lanes.slice(0, 2).forEach((ln, li) => {
-    let i0 = ln.join;
-    for (; i0 < ln.pts.length - 1; i0++) {
-      let ok = true;
-      for (let t = 0; t < 4 && ok; t++) {
-        const p = ln.tracks[t][i0];
-        for (let k = 0; k < dense.length; k++) if (Math.hypot(p[0] - dense[k][0], p[1] - dense[k][1]) < clear) { ok = false; break; }
+    // the arm bends along the ring for a while, so look from the far end of the arm back towards the ring: the queue starts right
+    // after the last point that is still too close to the circle (otherwise the waiting passengers stand inside the moving ring)
+    let i0 = ln.pts.length - 1;
+    for (let i = ln.pts.length - 1; i >= ln.join; i--) {
+      let bad = false;
+      for (let t = 0; t < 4 && !bad; t++) {
+        const p = ln.tracks[t][i];
+        for (let k = 0; k < dense.length; k++) if (Math.hypot(p[0] - dense[k][0], p[1] - dense[k][1]) < clear) { bad = true; break; }
       }
-      if (ok) break;
+      if (bad) break;
+      i0 = i;
     }
     ln.d0 = ln.cum[i0];
     ring.armRows[li] = Math.max(1, Math.floor((ln.len - ln.d0 - 0.2 * cs) / along) + 1);
