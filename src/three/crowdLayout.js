@@ -128,9 +128,18 @@ export function slotOf(crowd, cs, lane, k, QW = 4) {
   while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < d) lo = mid + 1; else hi = mid; }
   const span = cum[lo] - cum[lo - 1] || 1;
   const f = Math.min(1, Math.max(0, (d - cum[lo - 1]) / span));
-  const a = ln.tracks[track][lo - 1]; const b = ln.tracks[track][lo];
   const m0 = ln.pts[lo - 1]; const m1 = ln.pts[lo];
-  return { x: a[0] + (b[0] - a[0]) * f, z: a[1] + (b[1] - a[1]) * f, dx: m0[0] - m1[0], dz: m0[1] - m1[1] };
+  // a row of four stands on a straight line across the lane (perpendicular to its middle line), also on the bend
+  const cx = m0[0] + (m1[0] - m0[0]) * f; const cy = m0[1] + (m1[1] - m0[1]) * f;
+  let tx = m1[0] - m0[0]; let tz = m1[1] - m0[1];
+  const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+  const nx = -tz; const nz = tx;
+  if (ln.side === undefined) { // which side of the middle line track 0 lies on (the same all along the lane)
+    const q = ln.tracks[0][lo];
+    ln.side = ((q[0] - m1[0]) * nx + (q[1] - m1[1]) * nz) >= 0 ? 1 : -1;
+  }
+  const off = ln.side * (track - (QW - 1) / 2) * (crowd.LW / QW);
+  return { x: cx + nx * off, z: cy + nz * off, dx: m0[0] - m1[0], dz: m0[1] - m1[1] };
 }
 
 /**
@@ -157,18 +166,27 @@ export function buildRing(crowd, cs) {
   for (let i = 0; i < rows; i++) for (let t = 0; t < 4; t++) seats.push({ t, i, base: tlen[t] * 0.44 });
   const ring = { tracks, tcum, tlen, tp, seats, rows, flowLen: tlen[1], entries: [], armRows: [] };
   // each arm's queue starts a little way up the bend, so the front passenger can step onto the ring
-  const clear = 0.12 * cs; // keep arm passengers this far from every ring track
+  const clear = 0.46 * cs; // keep waiting arm passengers at least this far from every ring track (a passenger is ~0.42 cs wide)
   const dense = [];
   tracks.forEach((t) => t.forEach((p) => dense.push(p)));
   crowd.lanes.slice(0, 2).forEach((ln, li) => {
-    let i0 = ln.join;
-    for (; i0 < ln.pts.length - 1; i0++) {
-      let ok = true;
-      for (let t = 0; t < 4 && ok; t++) {
-        const p = ln.tracks[t][i0];
-        for (let k = 0; k < dense.length; k++) if (Math.hypot(p[0] - dense[k][0], p[1] - dense[k][1]) < clear) { ok = false; break; }
+    // the arm bends along the ring for a while, so look from the far end of the arm back towards the ring: the queue starts right
+    // after the last point that is still too close to the circle (otherwise the waiting passengers stand inside the moving ring)
+    let i0 = ln.pts.length - 1;
+    for (let i = ln.pts.length - 1; i >= ln.join; i--) {
+      let bad = false;
+      // the four places of a (straight) row standing at middle-line point i
+      const m0 = ln.pts[i - 1]; const m1 = ln.pts[i];
+      const tl = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]) || 1;
+      const nx = -(m1[1] - m0[1]) / tl; const nz = (m1[0] - m0[0]) / tl;
+      const side = ((ln.tracks[0][i][0] - m1[0]) * nx + (ln.tracks[0][i][1] - m1[1]) * nz) >= 0 ? 1 : -1;
+      for (let t = 0; t < 4 && !bad; t++) {
+        const o = side * (t - 1.5) * (crowd.LW / 4);
+        const p = [m1[0] + nx * o, m1[1] + nz * o];
+        for (let k = 0; k < dense.length; k++) if (Math.hypot(p[0] - dense[k][0], p[1] - dense[k][1]) < clear) { bad = true; break; }
       }
-      if (ok) break;
+      if (bad) break;
+      i0 = i;
     }
     ln.d0 = ln.cum[i0];
     ring.armRows[li] = Math.max(1, Math.floor((ln.len - ln.d0 - 0.2 * cs) / along) + 1);
