@@ -7,7 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
-import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
+import { buildCrowd, buildRing, ringPose, ringArc, slotOf, BASE } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, remainingQueue, RING_SEATS, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -22,6 +22,8 @@ const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
 const ART_CUT = 130; const STRIP0 = 130; const STRIP1 = 250; // rows of ground_track.webp: dropped top, and the straight piece of the arms that is repeated
+// vertical lines of the art where the left / right arm (with its rails) can slide outwards as one piece
+const ART_COLS = [0, 70, 275, 615, 955, 1165, 1230]; const ART_SHIFT = [-1, -1, -1, 0, 1, 1, 1]; const ART_SPLIT = 335;
 const ARM_STRIPS = 5; // how many copies (must match BASE.ARM_TOP in crowdLayout.js)
 const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
 const CROWD_K = 1.25; // scale of the green crowd area relative to the screen width
@@ -461,27 +463,37 @@ export class TerminalStage {
       artTexCache.anisotropy = 4;
     }
     const artTex = artTexCache;
-    // The arms run on past the top edge of the screen. The art's own arm ends (rows 0..ART_CUT: rail caps, trees) are dropped, and a
-    // clean straight piece of the arms (rows STRIP0..STRIP1) is repeated upwards, every second copy mirrored so the seams match.
-    const artW = (ART.w / ART.ax) * cs;
-    const artMat = new THREE.MeshLambertMaterial({ map: artTex });
-    const artPiece = (hPx, vTop, vBot, zc) => {
-      const g = new THREE.PlaneGeometry(artW, (hPx / ART.az) * cs).rotateX(-PI / 2);
-      const uv = g.attributes.uv;
-      uv.setXY(0, 0, vTop); uv.setXY(1, 1, vTop); uv.setXY(2, 0, vBot); uv.setXY(3, 1, vBot);
-      const m = new THREE.Mesh(g, artMat);
-      m.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, zc);
-      m.receiveShadow = true;
-      lg.add(m);
+    // The arms run on past the top edge of the screen, leaning outwards (BASE.ARM_SPLAY). The art's own arm ends (rows 0..ART_CUT: rail
+    // caps, trees) are dropped and a clean straight piece of the arms (rows STRIP0..STRIP1) is repeated upwards, every second copy
+    // mirrored so the seams match. Above row ART_SPLIT the ground is drawn as bands whose left / right parts slide outwards.
+    const zOf = (row) => Q_BOT + ((row - ART.bz) / ART.az) * cs;
+    const z0 = zOf(ART_SPLIT);
+    const pos = []; const uvs = []; const idx = [];
+    const band = (rowA, rowB, vA, vB, zA, zB) => { // zA: far (top) edge, zB: near edge; vA / vB: texture rows there
+      const base = pos.length / 3;
+      for (const [z, v] of [[zA, vA], [zB, vB]]) {
+        const sh = BASE.ARM_SPLAY * Math.max(0, z0 - z);
+        ART_COLS.forEach((u, i) => { pos.push(((u - ART.bx) / ART.ax) * cs + ART_SHIFT[i] * sh, 0.001, z); uvs.push(u / ART.w, v); });
+      }
+      const n = ART_COLS.length;
+      for (let i = 0; i < n - 1; i++) idx.push(base + i, base + n + i, base + i + 1, base + i + 1, base + n + i, base + n + i + 1);
     };
-    artPiece(ART.h - ART_CUT, 1 - ART_CUT / ART.h, 0, Q_BOT + (((ART_CUT + ART.h) / 2 - ART.bz) / ART.az) * cs);
+    band(0, 0, 1 - ART_SPLIT / ART.h, 0, z0, zOf(ART.h)); // the lower art, as it is
+    band(0, 0, 1 - ART_CUT / ART.h, 1 - ART_SPLIT / ART.h, zOf(ART_CUT), z0); // the arms up to the cut
     const stripH = ((STRIP1 - STRIP0) / ART.az) * cs;
-    const zEdge = Q_BOT + ((ART_CUT - ART.bz) / ART.az) * cs; // the top edge of the kept art
     for (let k = 0; k < ARM_STRIPS; k++) {
       const mirrored = k % 2 === 0; // the first copy continues the art upwards, so it is turned upside down
       const vA = 1 - STRIP0 / ART.h; const vB = 1 - STRIP1 / ART.h;
-      artPiece(STRIP1 - STRIP0, mirrored ? vB : vA, mirrored ? vA : vB, zEdge - (k + 0.5) * stripH);
+      band(0, 0, mirrored ? vB : vA, mirrored ? vA : vB, zOf(ART_CUT) - (k + 1) * stripH, zOf(ART_CUT) - k * stripH);
     }
+    const artGeo = new THREE.BufferGeometry();
+    artGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    artGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    artGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    artGeo.setIndex(idx);
+    const art = new THREE.Mesh(artGeo, new THREE.MeshLambertMaterial({ map: artTex }));
+    art.receiveShadow = true;
+    lg.add(art);
 
     // 4 active bays, the VIP bay (leftmost) and three green "+" slots: thin rounded outlines painted on the asphalt
     this.bayFrames = [];
