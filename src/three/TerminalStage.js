@@ -16,13 +16,15 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 70, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 130, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
+const ART_CUT = 130; const STRIP0 = 130; const STRIP1 = 250; // rows of ground_track.webp: dropped top, and the straight piece of the arms that is repeated
+const ARM_STRIPS = 5; // how many copies (must match BASE.ARM_TOP in crowdLayout.js)
 const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
-const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
+const CROWD_K = 1.25; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const BAY_DROP = 0.6; // the row of bays sits this much further down on the asphalt
 const NOSE_Z = -3.9 - UP + BAY_DROP; // north end of the bays
@@ -428,7 +430,7 @@ export class TerminalStage {
     const ring = buildRing(crowd, cs);
     if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
+      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: cz - (crowd.IZ + crowd.LW + 0.2 * cs) - 0.4 * cs, // the camera frames the circle; the arms run on past the top of the screen cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, ring, theme,
     };
@@ -459,13 +461,27 @@ export class TerminalStage {
       artTexCache.anisotropy = 4;
     }
     const artTex = artTexCache;
-    const art = new THREE.Mesh(
-      new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
-      new THREE.MeshLambertMaterial({ map: artTex }),
-    );
-    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
-    art.receiveShadow = true;
-    lg.add(art);
+    // The arms run on past the top edge of the screen. The art's own arm ends (rows 0..ART_CUT: rail caps, trees) are dropped, and a
+    // clean straight piece of the arms (rows STRIP0..STRIP1) is repeated upwards, every second copy mirrored so the seams match.
+    const artW = (ART.w / ART.ax) * cs;
+    const artMat = new THREE.MeshLambertMaterial({ map: artTex });
+    const artPiece = (hPx, vTop, vBot, zc) => {
+      const g = new THREE.PlaneGeometry(artW, (hPx / ART.az) * cs).rotateX(-PI / 2);
+      const uv = g.attributes.uv;
+      uv.setXY(0, 0, vTop); uv.setXY(1, 1, vTop); uv.setXY(2, 0, vBot); uv.setXY(3, 1, vBot);
+      const m = new THREE.Mesh(g, artMat);
+      m.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, zc);
+      m.receiveShadow = true;
+      lg.add(m);
+    };
+    artPiece(ART.h - ART_CUT, 1 - ART_CUT / ART.h, 0, Q_BOT + (((ART_CUT + ART.h) / 2 - ART.bz) / ART.az) * cs);
+    const stripH = ((STRIP1 - STRIP0) / ART.az) * cs;
+    const zEdge = Q_BOT + ((ART_CUT - ART.bz) / ART.az) * cs; // the top edge of the kept art
+    for (let k = 0; k < ARM_STRIPS; k++) {
+      const mirrored = k % 2 === 0; // the first copy continues the art upwards, so it is turned upside down
+      const vA = 1 - STRIP0 / ART.h; const vB = 1 - STRIP1 / ART.h;
+      artPiece(STRIP1 - STRIP0, mirrored ? vB : vA, mirrored ? vA : vB, zEdge - (k + 0.5) * stripH);
+    }
 
     // 4 active bays, the VIP bay (leftmost) and three green "+" slots: thin rounded outlines painted on the asphalt
     this.bayFrames = [];
