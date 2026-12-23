@@ -4,7 +4,7 @@
 const PI = Math.PI;
 const RAD = PI / 180;
 
-export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 7.1, JOIN_A: 80, RING_KX: 1.3, JOIN_PHI: 38, BAND_A: 78 };
+export const BASE = { ALONG: 0.5, LANE_W: 2.3, ISL_X: 2.85, ISL_Z: 1.07, RING_DROP: 6.7, ARM_X: 5.7, ARM_Y0: 3.7, ARM_TOP: 16, ARM_SPLAY: 0.2, JOIN_A: 80, RING_KX: 1.3, JOIN_PHI: 38, BAND_A: 78 };
 
 export function buildCrowd(cs, qBot) {
   const LW = BASE.LANE_W * cs; const IX = BASE.ISL_X * cs; const IZ = BASE.ISL_Z * cs;
@@ -47,7 +47,7 @@ export function buildCrowd(cs, qBot) {
       const c2 = [e[0], e[1] + h * 0.9];
       o.push(...bez(p0, c1, c2, e, 18));
       const top = cz - BASE.ARM_TOP * cs;
-      for (let k = 1; k <= 8; k++) o.push([e[0], e[1] + ((top - e[1]) * k) / 8]);
+      for (let k = 1; k <= 8; k++) { const zk = e[1] + ((top - e[1]) * k) / 8; o.push([e[0] + sgn * BASE.ARM_SPLAY * (e[1] - zk), zk]); } // the arm leans outwards as it rises
       return o;
     });
     const ln = finish(tracks);

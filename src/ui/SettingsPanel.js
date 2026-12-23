@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
-import { GAME_W, GAME_H } from '../config.js';
+import { GAME_W, GAME_H, PRIVACY_URL } from '../config.js';
+import { adManager } from '../systems/AdManager.js';
 import { gm } from '../systems/GameManager.js';
 import { UI } from './UIManager.js';
 
@@ -92,7 +93,7 @@ export function openSettingsPanel(scene) {
     if (closing) return;
     closing = true;
     scene.tweens.add({ targets: c, scale: 0.6 * S, alpha: 0, duration: 160, ease: 'Back.easeIn' });
-    scene.tweens.add({ targets: [dim, mailLine], alpha: 0, duration: 160, onComplete: () => root.destroy() });
+    scene.tweens.add({ targets: [dim, mailLine, ...links], alpha: 0, duration: 160, onComplete: () => root.destroy() });
   };
 
   // ---- the three switches
@@ -148,8 +149,23 @@ export function openSettingsPanel(scene) {
   mailLine.setAlpha(0);
   root.add(mailLine);
 
+  // privacy policy link (always) + the ad-choices form (only where Google requires it)
+  const linkY = mailLine.y + 38;
+  const links = [UI.text(scene, GAME_W / 2, linkY, 'Privacy Policy', 18, { thick: 3 })];
+  links[0].setInteractive({ useHandCursor: true }).on('pointerup', () => {
+    gm.audio.sfx('click');
+    const w = window.open(PRIVACY_URL, '_blank');
+    if (!w) UI.toast(scene, PRIVACY_URL, 130);
+  });
+  if (adManager.privacyOptionsRequired()) {
+    const ads = UI.text(scene, GAME_W / 2, linkY + 34, 'Ad settings', 18, { thick: 3 });
+    ads.setInteractive({ useHandCursor: true }).on('pointerup', () => { gm.audio.sfx('click'); adManager.showPrivacyOptions(); });
+    links.push(ads);
+  }
+  links.forEach((l) => { l.setAlpha(0); l.setPadding(14, 8, 14, 8); root.add(l); });
+
   scene.tweens.add({ targets: c, scale: S, alpha: 1, duration: 260, ease: 'Back.easeOut' });
-  scene.tweens.add({ targets: mailLine, alpha: 1, duration: 260 });
+  scene.tweens.add({ targets: [mailLine, ...links], alpha: 1, duration: 260 });
   dim.setAlpha(0);
   scene.tweens.add({ targets: dim, alpha: 0.72, duration: 200 });
   return { root, close };

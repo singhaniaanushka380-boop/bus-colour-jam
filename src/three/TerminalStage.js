@@ -7,7 +7,7 @@ import {
   buildVehicle, buildGarage, pawnGeometries, disposeTree, lambert, sharedGeo,
 } from './Models.js';
 import { COLORS, GAME_W, GAME_H } from '../config.js';
-import { buildCrowd, buildRing, ringPose, ringArc, slotOf } from './crowdLayout.js';
+import { buildCrowd, buildRing, ringPose, ringArc, slotOf, BASE } from './crowdLayout.js';
 import { isSpawned, isRevealed, bayOpen, remainingQueue, RING_SEATS, TOTAL_BAYS, VIP_BAY } from '../systems/PuzzleValidator.js';
 
 // ---- tunable look & feel -------------------------------------------------------------------
@@ -16,13 +16,17 @@ export const LIGHT = {
   sun: 0xfff6e2, sunI: 0.62, sunPos: [-6, 16, 7], // key light (casts the soft shadows)
   shadowSize: 1024, // 1024 is kind to phones; 2048 is picked automatically on strong desktops
 };
-export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 70, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
+export const CAMERA = { fov: 36, pitchDeg: 58, marginTop: 130, marginBottom: 108, usable: { side: 0.97 } }; // margins in design pixels (HUD above, button dock below)
 export const COLORS_UI = { free: 0xffffff, taken: 0xffb02e, vip: 0xffd23f };
 const PI = Math.PI;
 
 // ---- layout constants (world units; 1 grid cell = 1 unit) -----------------------------------
+const ART_CUT = 130; const STRIP0 = 130; const STRIP1 = 250; // rows of ground_track.webp: dropped top, and the straight piece of the arms that is repeated
+// vertical lines of the art where the left / right arm (with its rails) can slide outwards as one piece
+const ART_COLS = [0, 70, 275, 615, 955, 1165, 1230]; const ART_SHIFT = [-1, -1, -1, 0, 1, 1, 1]; const ART_SPLIT = 335;
+const ARM_STRIPS = 5; // how many copies (must match BASE.ARM_TOP in crowdLayout.js)
 const LOT_K = 1.0; // the parking grid and the vehicles parked in it are drawn this much bigger (1 cell = LOT_K world units)
-const CROWD_K = 1.1; // scale of the green crowd area relative to the screen width
+const CROWD_K = 1.25; // scale of the green crowd area relative to the screen width
 const UP = 1.4; // the road, bays and parking lot sit this much closer to the crowd (white ground higher, green smaller)
 const BAY_DROP = 0.6; // the row of bays sits this much further down on the asphalt
 const NOSE_Z = -3.9 - UP + BAY_DROP; // north end of the bays
@@ -428,7 +432,7 @@ export class TerminalStage {
     const ring = buildRing(crowd, cs);
     if (ring.seats.length !== RING_SEATS) console.warn(`ring has ${ring.seats.length} seats, rules assume ${RING_SEATS}`);
     this.L = {
-      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: crowd.zTop - 0.3 * cs, cz, cs, along, crowd,
+      w, h, lotCZ, Rr, zMax: lotCZ + (h * LOT_K) / 2 + 0.7, zMin: cz - (crowd.IZ + crowd.LW + 0.2 * cs) - 0.4 * cs, // the camera frames the circle; the arms run on past the top of the screen cz, cs, along, crowd,
       bayX: Array.from({ length: TOTAL_BAYS }, (_, i) => ((i === VIP_BAY ? 0 : i < VIP_BAY ? i + 1 : i) - 3.5) * BAY_STEP),
       lanes, ring, theme,
     };
@@ -459,11 +463,35 @@ export class TerminalStage {
       artTexCache.anisotropy = 4;
     }
     const artTex = artTexCache;
-    const art = new THREE.Mesh(
-      new THREE.PlaneGeometry((ART.w / ART.ax) * cs, (ART.h / ART.az) * cs).rotateX(-PI / 2),
-      new THREE.MeshLambertMaterial({ map: artTex }),
-    );
-    art.position.set(((ART.w / 2 - ART.bx) / ART.ax) * cs, 0.001, Q_BOT + ((ART.h / 2 - ART.bz) / ART.az) * cs);
+    // The arms run on past the top edge of the screen, leaning outwards (BASE.ARM_SPLAY). The art's own arm ends (rows 0..ART_CUT: rail
+    // caps, trees) are dropped and a clean straight piece of the arms (rows STRIP0..STRIP1) is repeated upwards, every second copy
+    // mirrored so the seams match. Above row ART_SPLIT the ground is drawn as bands whose left / right parts slide outwards.
+    const zOf = (row) => Q_BOT + ((row - ART.bz) / ART.az) * cs;
+    const z0 = zOf(ART_SPLIT);
+    const pos = []; const uvs = []; const idx = [];
+    const band = (rowA, rowB, vA, vB, zA, zB) => { // zA: far (top) edge, zB: near edge; vA / vB: texture rows there
+      const base = pos.length / 3;
+      for (const [z, v] of [[zA, vA], [zB, vB]]) {
+        const sh = BASE.ARM_SPLAY * Math.max(0, z0 - z);
+        ART_COLS.forEach((u, i) => { pos.push(((u - ART.bx) / ART.ax) * cs + ART_SHIFT[i] * sh, 0.001, z); uvs.push(u / ART.w, v); });
+      }
+      const n = ART_COLS.length;
+      for (let i = 0; i < n - 1; i++) idx.push(base + i, base + n + i, base + i + 1, base + i + 1, base + n + i, base + n + i + 1);
+    };
+    band(0, 0, 1 - ART_SPLIT / ART.h, 0, z0, zOf(ART.h)); // the lower art, as it is
+    band(0, 0, 1 - ART_CUT / ART.h, 1 - ART_SPLIT / ART.h, zOf(ART_CUT), z0); // the arms up to the cut
+    const stripH = ((STRIP1 - STRIP0) / ART.az) * cs;
+    for (let k = 0; k < ARM_STRIPS; k++) {
+      const mirrored = k % 2 === 0; // the first copy continues the art upwards, so it is turned upside down
+      const vA = 1 - STRIP0 / ART.h; const vB = 1 - STRIP1 / ART.h;
+      band(0, 0, mirrored ? vB : vA, mirrored ? vA : vB, zOf(ART_CUT) - (k + 1) * stripH, zOf(ART_CUT) - k * stripH);
+    }
+    const artGeo = new THREE.BufferGeometry();
+    artGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    artGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    artGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    artGeo.setIndex(idx);
+    const art = new THREE.Mesh(artGeo, new THREE.MeshLambertMaterial({ map: artTex }));
     art.receiveShadow = true;
     lg.add(art);
 

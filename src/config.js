@@ -15,6 +15,7 @@ export const INTERSTITIAL_GAP_MS = 75000;    // and never two full-screen ads cl
 // Updates. The game fetches /version.json of the live site on start; a different build id means a newer version is out.
 export const UPDATE_CHECK_URL = 'https://bus-colour-jam-rajat.vercel.app/version.json'; // used by the Android app (web uses its own ./version.json)
 export const UPDATE_RECHECK_MS = 10 * 60 * 1000; // a tab / app that stays open re-checks when it comes back after this long
+export const PRIVACY_URL = 'https://bus-colour-jam-rajat.vercel.app/privacy.html'; // also the link to put in the Play Console
 export const START_COINS = 100;
 export const DAILY_REWARDS = [50, 75, 100, 125, 150, 175, 200]; // day 1..7, then the cycle starts again at 50
 
